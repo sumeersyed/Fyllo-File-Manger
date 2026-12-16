@@ -15,7 +15,14 @@ A modern, fast, and feature-rich File Manager with cross-platform support (Nativ
 - 🎵 **Audio Player Engine**: Background lock screen playback controls (`MPNowPlayingInfoCenter` / `AVAudioSession`), queue playlists, shuffle & repeat.
 - 🖼️ **Media Gallery & Photo Editor**: Fullscreen zoomable photo & video player with CoreImage filters and rotations.
 - 📄 **Built-in Document Viewers**: Native PDFKit reader and monospace code/text viewer.
-- 🧹 **Storage Cleanup**: One-tap cache and temporary junk cleaner, large file analyzer, and SHA-256 duplicate file finder.
+- 🧹 **Storage Cleanup (Rust Native Engine)**: Multi-threaded Rust scanner (`jwalk` + `rayon` + `BLAKE3`) for single-pass Large, Old, Duplicate (files & folders), and Junk cleanup with 100% exact filenames, exact recursive byte sizes, and ultra-fast native read/write/delete.
+- 📁 **Translucent Tab-Shaped Folders (`ImageFolder`)**: Frosted tab-shaped folder cards with spring-animated sliding media previews across Files, Search, Vault, Trash, and Cleanup.
+- 🔍 **Advanced File Filters & Folder Info**: Filter Internal Storage by Category, Alphabetical Name (`A–F`, `G–L`, `M–R`, `S–Z`, `0–9 & Symbols`), File Size, and Date Modified; tap the `'i'` icon on any folder for full metadata and quick actions.
+
+## 📦 Download Android APK
+
+- **[File Manger.apk](apk/File%20Manger.apk)** — Prebuilt Android Debug APK (includes `arm64-v8a`, `armeabi-v7a`, and `x86_64` Rust native libraries).
+- See [CHANGELOG.md](CHANGELOG.md) for a complete breakdown of all recent changes.
 
 ## 🚀 Building the iOS App
 

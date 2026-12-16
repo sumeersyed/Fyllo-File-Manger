@@ -3,6 +3,7 @@
 build/
 app/build/
 *.apk
+!apk/*.apk
 *.aab
 build_output*.txt
 build_log.txt
