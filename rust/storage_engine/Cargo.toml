@@ -1,0 +1,23 @@
+[package]
+name = "fyllo_storage_engine"
+version = "1.0.0"
+edition = "2021"
+
+[lib]
+name = "fyllo_storage_engine"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+jni = "0.21"
+jwalk = "0.8"
+rayon = "1.10"
+blake3 = { version = "1.5", features = ["pure"] }
+memmap2 = "0.9"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true

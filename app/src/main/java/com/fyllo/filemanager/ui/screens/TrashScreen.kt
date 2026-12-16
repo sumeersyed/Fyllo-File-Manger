@@ -38,11 +38,14 @@ import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import kotlinx.coroutines.delay
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
+import com.fyllo.filemanager.ui.components.ImageFolder
+import com.fyllo.filemanager.ui.components.ImageFolderIcon
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -50,6 +53,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.decode.VideoFrameDecoder
+import coil.request.videoFramePercent
+import androidx.compose.material3.CircularProgressIndicator
 import com.fyllo.filemanager.R
 import com.fyllo.filemanager.domain.model.TrashItem
 import java.text.SimpleDateFormat
@@ -297,14 +303,72 @@ fun TrashItemGridCard(
         }
     }
 
-    val fileExtension = item.name.substringAfterLast('.', "").lowercase()
-    val isImage = fileExtension in listOf("jpg", "jpeg", "png", "gif", "bmp", "webp", "heic")
-    val isVideo = fileExtension in listOf("mp4", "mkv", "avi", "mov", "webm", "ts")
-    val isAudio = fileExtension in listOf("mp3", "wav", "ogg", "flac", "m4a")
+    val fileExtension = remember(item) {
+        val fromOrig = item.originalPath.substringAfterLast('.', "").lowercase()
+        val fromTrash = item.trashPath.substringAfterLast('.', "").lowercase()
+        val fromName = item.name.substringAfterLast('.', "").lowercase()
+        fromOrig.ifEmpty { fromTrash }.ifEmpty { fromName }
+    }
+
+    val isImage = remember(item, fileExtension) {
+        fileExtension in listOf("jpg", "jpeg", "png", "gif", "bmp", "webp", "heic", "heif", "dng") ||
+        item.name.contains("Screenshot", ignoreCase = true) ||
+        item.name.contains("IMG_", ignoreCase = true) ||
+        item.name.contains("PXL_", ignoreCase = true) ||
+        item.originalPath.contains("/DCIM/", ignoreCase = true) ||
+        item.originalPath.contains("/Pictures/", ignoreCase = true) ||
+        item.originalPath.contains("/Screenshots/", ignoreCase = true)
+    }
+
+    val isVideo = remember(item, fileExtension) {
+        fileExtension in listOf("mp4", "mkv", "avi", "mov", "webm", "ts", "3gp", "flv", "wmv", "m4v") ||
+        item.name.contains("VID_", ignoreCase = true) ||
+        item.originalPath.contains("/Movies/", ignoreCase = true)
+    }
+
+    val isAudio = fileExtension in listOf("mp3", "wav", "ogg", "flac", "m4a", "aac")
     val isArchive = fileExtension in listOf("zip", "rar", "7z", "tar", "gz")
     val isPdf = fileExtension == "pdf"
     val isDocument = fileExtension in listOf("doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt")
     val isApk = fileExtension == "apk"
+
+    val trashedFile = remember(item.trashPath) { java.io.File(item.trashPath) }
+    val fallbackBitmap = remember(item.trashPath, isImage, isVideo) {
+        if (!isImage && !isVideo) null
+        else {
+            try {
+                if (trashedFile.exists() && trashedFile.length() > 0) {
+                    if (isVideo) {
+                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                            android.media.ThumbnailUtils.createVideoThumbnail(trashedFile, android.util.Size(160, 160), null)
+                        } else {
+                            @Suppress("DEPRECATION")
+                            android.media.ThumbnailUtils.createVideoThumbnail(trashedFile.absolutePath, android.provider.MediaStore.Images.Thumbnails.MINI_KIND)
+                        }
+                    } else {
+                        val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = 2 }
+                        android.graphics.BitmapFactory.decodeFile(trashedFile.absolutePath, opts)
+                    }
+                } else null
+            } catch (_: Exception) { null }
+        }
+    }
+
+    if (item.isFolder) {
+        val context = LocalContext.current
+        ImageFolder(
+            label = item.name,
+            itemCount = 0,
+            subtitle = android.text.format.Formatter.formatShortFileSize(context, item.sizeBytes),
+            folderPath = item.trashPath,
+            archive = true,
+            isSelected = isSelected,
+            isSelectionMode = isSelectionMode,
+            onClick = onToggleSelect,
+            onHold2s = onLongClick
+        )
+        return
+    }
 
     Card(
         modifier = Modifier
@@ -347,14 +411,9 @@ fun TrashItemGridCard(
                         .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (isImage || isVideo) {
-                        val context = LocalContext.current
-                        SubcomposeAsyncImage(
-                            model = ImageRequest.Builder(context)
-                                .data(java.io.File(item.trashPath))
-                                .crossfade(true)
-                                .build(),
-                            imageLoader = imageLoader,
+                    if (fallbackBitmap != null) {
+                        androidx.compose.foundation.Image(
+                            bitmap = fallbackBitmap.asImageBitmap(),
                             contentDescription = null,
                             modifier = Modifier.fillMaxSize(),
                             contentScale = androidx.compose.ui.layout.ContentScale.Crop
@@ -363,7 +422,41 @@ fun TrashItemGridCard(
                             Icon(
                                 Icons.Filled.PlayCircle,
                                 contentDescription = "Video",
-                                tint = Color.White,
+                                tint = Color.White.copy(alpha = 0.9f),
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                    } else if (isImage || isVideo) {
+                        val context = LocalContext.current
+                        SubcomposeAsyncImage(
+                            model = ImageRequest.Builder(context)
+                                .data(android.net.Uri.fromFile(trashedFile))
+                                .crossfade(true)
+                                .apply { if (isVideo) videoFramePercent(0.1) }
+                                .build(),
+                            imageLoader = imageLoader,
+                            contentDescription = null,
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                            loading = {
+                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                                }
+                            },
+                            error = {
+                                Icon(
+                                    if (isVideo) Icons.Filled.PlayCircle else Icons.AutoMirrored.Filled.InsertDriveFile,
+                                    contentDescription = null,
+                                    tint = Color(0xFFA0A0A0),
+                                    modifier = Modifier.size(32.dp)
+                                )
+                            }
+                        )
+                        if (isVideo) {
+                            Icon(
+                                Icons.Filled.PlayCircle,
+                                contentDescription = "Video",
+                                tint = Color.White.copy(alpha = 0.9f),
                                 modifier = Modifier.size(24.dp)
                             )
                         }
@@ -392,6 +485,27 @@ fun TrashItemGridCard(
                             tint = iconTint,
                             modifier = Modifier.size(32.dp)
                         )
+                        // Extension badge
+                        if (fileExtension.isNotBlank()) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(bottom = 2.dp)
+                                    .background(
+                                        color = iconTint.copy(alpha = 0.85f),
+                                        shape = androidx.compose.foundation.shape.RoundedCornerShape(4.dp)
+                                    )
+                                    .padding(horizontal = 4.dp, vertical = 1.dp)
+                            ) {
+                                Text(
+                                    text = fileExtension.uppercase(),
+                                    fontSize = 7.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    maxLines = 1
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -497,14 +611,56 @@ fun TrashItemRow(
         }
 
         // Thumbnail or Icon
-        val fileExtension = item.name.substringAfterLast('.', "").lowercase()
-        val isImage = fileExtension in listOf("jpg", "jpeg", "png", "gif", "bmp", "webp", "heic")
-        val isVideo = fileExtension in listOf("mp4", "mkv", "avi", "mov", "webm", "ts")
-        val isAudio = fileExtension in listOf("mp3", "wav", "ogg", "flac", "m4a")
+        val fileExtension = remember(item) {
+            val fromOrig = item.originalPath.substringAfterLast('.', "").lowercase()
+            val fromTrash = item.trashPath.substringAfterLast('.', "").lowercase()
+            val fromName = item.name.substringAfterLast('.', "").lowercase()
+            fromOrig.ifEmpty { fromTrash }.ifEmpty { fromName }
+        }
+
+        val isImage = remember(item, fileExtension) {
+            fileExtension in listOf("jpg", "jpeg", "png", "gif", "bmp", "webp", "heic", "heif", "dng") ||
+            item.name.contains("Screenshot", ignoreCase = true) ||
+            item.name.contains("IMG_", ignoreCase = true) ||
+            item.name.contains("PXL_", ignoreCase = true) ||
+            item.originalPath.contains("/DCIM/", ignoreCase = true) ||
+            item.originalPath.contains("/Pictures/", ignoreCase = true) ||
+            item.originalPath.contains("/Screenshots/", ignoreCase = true)
+        }
+
+        val isVideo = remember(item, fileExtension) {
+            fileExtension in listOf("mp4", "mkv", "avi", "mov", "webm", "ts", "3gp", "flv", "wmv", "m4v") ||
+            item.name.contains("VID_", ignoreCase = true) ||
+            item.originalPath.contains("/Movies/", ignoreCase = true)
+        }
+
+        val isAudio = fileExtension in listOf("mp3", "wav", "ogg", "flac", "m4a", "aac")
         val isArchive = fileExtension in listOf("zip", "rar", "7z", "tar", "gz")
         val isPdf = fileExtension == "pdf"
         val isDocument = fileExtension in listOf("doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt")
         val isApk = fileExtension == "apk"
+
+        val trashedFile = remember(item.trashPath) { java.io.File(item.trashPath) }
+        val fallbackBitmap = remember(item.trashPath, isImage, isVideo) {
+            if (!isImage && !isVideo) null
+            else {
+                try {
+                    if (trashedFile.exists() && trashedFile.length() > 0) {
+                        if (isVideo) {
+                            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                                android.media.ThumbnailUtils.createVideoThumbnail(trashedFile, android.util.Size(160, 160), null)
+                            } else {
+                                @Suppress("DEPRECATION")
+                                android.media.ThumbnailUtils.createVideoThumbnail(trashedFile.absolutePath, android.provider.MediaStore.Images.Thumbnails.MINI_KIND)
+                            }
+                        } else {
+                            val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = 2 }
+                            android.graphics.BitmapFactory.decodeFile(trashedFile.absolutePath, opts)
+                        }
+                    } else null
+                } catch (_: Exception) { null }
+            }
+        }
 
         Box(
             modifier = Modifier
@@ -513,12 +669,28 @@ fun TrashItemRow(
                 .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
             contentAlignment = Alignment.Center
         ) {
-            if (isImage || isVideo) {
+            if (fallbackBitmap != null) {
+                androidx.compose.foundation.Image(
+                    bitmap = fallbackBitmap.asImageBitmap(),
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                )
+                if (isVideo) {
+                    Icon(
+                        Icons.Filled.PlayCircle,
+                        contentDescription = "Video",
+                        tint = Color.White.copy(alpha = 0.9f),
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            } else if (isImage || isVideo) {
                 val context = LocalContext.current
                 SubcomposeAsyncImage(
                     model = ImageRequest.Builder(context)
-                        .data(java.io.File(item.trashPath))
+                        .data(android.net.Uri.fromFile(trashedFile))
                         .crossfade(true)
+                        .apply { if (isVideo) videoFramePercent(0.1) }
                         .build(),
                     imageLoader = imageLoader,
                     contentDescription = null,
@@ -536,9 +708,14 @@ fun TrashItemRow(
                         modifier = Modifier.size(24.dp)
                     )
                 }
+            } else if (item.isFolder) {
+                ImageFolderIcon(
+                    size = 44.dp,
+                    folderPath = item.trashPath,
+                    tint = Color(0xFFFFD54F)
+                )
             } else {
                 val icon = when {
-                    item.isFolder -> Icons.Filled.Folder
                     isAudio -> Icons.Filled.AudioFile
                     isArchive -> Icons.Filled.FolderZip
                     isPdf -> Icons.Filled.PictureAsPdf

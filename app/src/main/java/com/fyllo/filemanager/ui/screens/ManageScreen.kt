@@ -2,7 +2,12 @@ package com.fyllo.filemanager.ui.screens
 
 import android.text.format.Formatter
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -94,6 +99,7 @@ fun ManageScreen(
     val categoryDetails by (viewModel?.categoryDetails ?: kotlinx.coroutines.flow.MutableStateFlow(emptyList())).collectAsState()
     val largestFiles by (viewModel?.largestFiles ?: kotlinx.coroutines.flow.MutableStateFlow(emptyList())).collectAsState()
     val folderSpaceList by (viewModel?.folderSpaceList ?: kotlinx.coroutines.flow.MutableStateFlow(emptyList())).collectAsState()
+    val isScanning by (viewModel?.isScanning ?: kotlinx.coroutines.flow.MutableStateFlow(false)).collectAsState()
 
     val totalFileCount = categoryDetails.sumOf { it.itemCount }
 
@@ -137,6 +143,10 @@ fun ManageScreen(
         },
         containerColor = MaterialTheme.colorScheme.background
     ) { paddingValues ->
+        if (isScanning && categoryDetails.isEmpty()) {
+            StorageAnalyzerSkeleton(paddingValues = paddingValues)
+            return@Scaffold
+        }
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -758,7 +768,7 @@ private fun LargestFilesList(
             .background(if (isEInk) Color.Transparent else MaterialTheme.colorScheme.surface.copy(alpha = 0.7f))
             .border(1.dp, if (isEInk) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.outline.copy(alpha = 0.12f), shape)
     ) {
-        files.take(10).forEachIndexed { index, file ->
+        files.forEachIndexed { index, file ->
             val formattedSize = Formatter.formatShortFileSize(context, file.sizeBytes)
             val dateStr = SimpleDateFormat("dd MMM yyyy h:mm a", Locale.getDefault()).format(Date(file.lastModified))
             val isMedia = file.mimeType?.startsWith("image/") == true || file.mimeType?.startsWith("video/") == true
@@ -851,6 +861,83 @@ private fun getCategoryIcon(name: String): ImageVector {
         lower.contains("text") || lower == "txt" -> Icons.Outlined.TextFields
         lower.contains("document") || lower in listOf("doc", "docx", "xls", "xlsx", "ppt", "pptx") -> Icons.Outlined.Description
         else -> Icons.Outlined.InsertDriveFile
+    }
+}
+// ─── SKELETON LOADING UI ──────────────────────────────────────────────────────
+@Composable
+private fun StorageAnalyzerSkeleton(paddingValues: androidx.compose.foundation.layout.PaddingValues) {
+    val transition = rememberInfiniteTransition(label = "shimmer")
+    val shimmerAlpha by transition.animateFloat(
+        initialValue = 0.25f,
+        targetValue = 0.55f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(900, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "shimmerAlpha"
+    )
+    val shimmerColor = MaterialTheme.colorScheme.onBackground.copy(alpha = shimmerAlpha)
+
+    Column(
+        modifier = androidx.compose.ui.Modifier
+            .fillMaxSize()
+            .padding(paddingValues)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+    ) {
+        // Storage card placeholder
+        Box(
+            modifier = androidx.compose.ui.Modifier
+                .fillMaxWidth()
+                .height(160.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .background(shimmerColor)
+        )
+        Spacer(modifier = androidx.compose.ui.Modifier.height(24.dp))
+
+        // Section label
+        Box(modifier = androidx.compose.ui.Modifier.width(120.dp).height(18.dp).clip(RoundedCornerShape(8.dp)).background(shimmerColor))
+        Spacer(modifier = androidx.compose.ui.Modifier.height(12.dp))
+
+        // Category rows x 6
+        repeat(6) {
+            Row(
+                modifier = androidx.compose.ui.Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+            ) {
+                Box(modifier = androidx.compose.ui.Modifier.size(42.dp).clip(CircleShape).background(shimmerColor))
+                Spacer(modifier = androidx.compose.ui.Modifier.width(14.dp))
+                Column(modifier = androidx.compose.ui.Modifier.weight(1f)) {
+                    Box(modifier = androidx.compose.ui.Modifier.fillMaxWidth(0.5f).height(14.dp).clip(RoundedCornerShape(6.dp)).background(shimmerColor))
+                    Spacer(modifier = androidx.compose.ui.Modifier.height(6.dp))
+                    Box(modifier = androidx.compose.ui.Modifier.fillMaxWidth(0.8f).height(8.dp).clip(RoundedCornerShape(4.dp)).background(shimmerColor.copy(alpha = shimmerAlpha * 0.6f)))
+                }
+                Spacer(modifier = androidx.compose.ui.Modifier.width(14.dp))
+                Box(modifier = androidx.compose.ui.Modifier.width(48.dp).height(14.dp).clip(RoundedCornerShape(6.dp)).background(shimmerColor))
+            }
+        }
+
+        Spacer(modifier = androidx.compose.ui.Modifier.height(28.dp))
+        Box(modifier = androidx.compose.ui.Modifier.width(100.dp).height(18.dp).clip(RoundedCornerShape(8.dp)).background(shimmerColor))
+        Spacer(modifier = androidx.compose.ui.Modifier.height(12.dp))
+
+        // Largest files x 5
+        repeat(5) {
+            Row(
+                modifier = androidx.compose.ui.Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+            ) {
+                Box(modifier = androidx.compose.ui.Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)).background(shimmerColor))
+                Spacer(modifier = androidx.compose.ui.Modifier.width(14.dp))
+                Column(modifier = androidx.compose.ui.Modifier.weight(1f)) {
+                    Box(modifier = androidx.compose.ui.Modifier.fillMaxWidth(0.65f).height(14.dp).clip(RoundedCornerShape(6.dp)).background(shimmerColor))
+                    Spacer(modifier = androidx.compose.ui.Modifier.height(6.dp))
+                    Box(modifier = androidx.compose.ui.Modifier.fillMaxWidth(0.4f).height(10.dp).clip(RoundedCornerShape(4.dp)).background(shimmerColor.copy(alpha = shimmerAlpha * 0.6f)))
+                }
+                Box(modifier = androidx.compose.ui.Modifier.width(56.dp).height(14.dp).clip(RoundedCornerShape(6.dp)).background(shimmerColor))
+            }
+        }
+        Spacer(modifier = androidx.compose.ui.Modifier.height(32.dp))
     }
 }
 

@@ -122,6 +122,15 @@ fun AppNavigation(
                 onNavigateToSettings = { navController.navigate(Screen.Settings.route) },
                 onNavigateToSearch = { navController.navigate(Screen.Search.route) },
                 onNavigateToSafeFolder = { navController.navigate(Screen.SafeFolder.route) },
+                onFileClick = { file ->
+                    val context = navController.context
+                    openFileItem(
+                        context = context,
+                        file = file,
+                        navController = navController,
+                        allFiles = recentFiles
+                    )
+                },
                 isDarkTheme = isDark,
                 onToggleDarkMode = { enableDark ->
                     settingsViewModel.setThemeMode(if (enableDark) "Dark" else "Light")
@@ -250,62 +259,14 @@ fun AppNavigation(
                 onNavigateToFolderByPath = { path -> filesViewModel.loadFiles(Uri.fromFile(java.io.File(path))) },
                 onNavigateUp = { filesViewModel.navigateUp() },
                 onFileClick = { file -> 
-                    if (file.isFolder) {
-                        filesViewModel.navigateToFolder(file.uri)
-                    } else {
-                        val ext = file.extension.lowercase()
-                        val isAudio = file.mimeType?.startsWith("audio/") == true ||
-                                ext in com.fyllo.filemanager.ui.screens.AUDIO_EXTENSIONS
-                        val isMedia = file.mimeType?.startsWith("image/") == true ||
-                                file.mimeType?.startsWith("video/") == true ||
-                                ext in listOf("jpg", "jpeg", "png", "gif", "webp", "heic", "bmp", "mp4", "mkv", "avi", "mov", "3gp", "webm", "ts", "flv", "wmv", "m4v")
-
-                        when {
-                            isAudio -> {
-                                val audioFiles = files.filter { f ->
-                                    f.mimeType?.startsWith("audio/") == true ||
-                                    f.extension.lowercase() in com.fyllo.filemanager.ui.screens.AUDIO_EXTENSIONS
-                                }
-                                val playlist = if (audioFiles.isEmpty()) listOf(file) else audioFiles
-                                val index = playlist.indexOfFirst { it.uri == file.uri }.coerceAtLeast(0)
-                                com.fyllo.filemanager.ui.screens.AudioPlaylist.files = playlist
-                                com.fyllo.filemanager.ui.screens.AudioPlaylist.initialIndex = index
-                                navController.navigate(Screen.AudioPlayer.route)
-                            }
-                            isMedia -> navController.navigate(Screen.MediaViewer.createRoute(file.uri.toString()))
-                            ext in listOf("zip", "rar", "7z", "tar", "gz", "tgz", "bz2") ->
-                                filesViewModel.extractFile(file.uri)
-                            ext.equals("apk", ignoreCase = true) || file.mimeType == "application/vnd.android.package-archive" || file.name.endsWith(".apk", ignoreCase = true) || file.path.endsWith(".apk", ignoreCase = true) ->
-                                com.fyllo.filemanager.core.ApkInstaller.installApk(context, file)
-                            ext == "pdf" -> navController.navigate(Screen.PdfViewer.createRoute(file.uri.toString()))
-                            ext in listOf("txt", "json", "xml", "kt", "py", "java", "csv", "md", "log", "html", "css", "js", "ts", "sh") ->
-                                navController.navigate(Screen.TextViewer.createRoute(file.uri.toString()))
-                            else -> {
-                                if (file.mimeType == "application/vnd.android.package-archive" || file.name.endsWith(".apk", ignoreCase = true)) {
-                                    com.fyllo.filemanager.core.ApkInstaller.installApk(context, file)
-                                } else {
-                                    try {
-                                        val intent = android.content.Intent(android.content.Intent.ACTION_VIEW)
-                                        val authority = "${context.packageName}.fileprovider"
-                                        val uriToLaunch = if (file.uri.scheme == "file") {
-                                            val javaFile = java.io.File(file.uri.path!!)
-                                            androidx.core.content.FileProvider.getUriForFile(context, authority, javaFile)
-                                        } else {
-                                            file.uri
-                                        }
-                                        
-                                        val mimeType = file.mimeType ?: "*/*"
-                                        intent.setDataAndType(uriToLaunch, mimeType)
-                                        intent.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                        intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                                        context.startActivity(intent)
-                                    } catch (e: Exception) {
-                                        android.widget.Toast.makeText(context, "Cannot open file: ${e.message}", android.widget.Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    openFileItem(
+                        context = context,
+                        file = file,
+                        navController = navController,
+                        allFiles = files,
+                        onExtract = { filesViewModel.extractFile(file.uri) },
+                        onFolderOpen = { filesViewModel.navigateToFolder(file.uri) }
+                    )
                 },
                 onRenameClick = { file, newName -> filesViewModel.renameFile(file.uri, newName) },
                 onMoveClick = { file, targetUri -> filesViewModel.moveFile(file.uri, targetUri) },
@@ -361,24 +322,14 @@ fun AppNavigation(
                     navController.navigate(Screen.AudioPlayer.route)
                 },
                 onFileClick = { file ->
-                    val ext = file.extension.lowercase()
-                    when {
-                        ext == "pdf" -> navController.navigate(Screen.PdfViewer.createRoute(file.uri.toString()))
-                        ext in listOf("txt", "json", "xml", "kt", "py", "java", "csv", "md", "log", "html", "css", "js", "ts", "sh", "doc", "docx") ->
-                            navController.navigate(Screen.TextViewer.createRoute(file.uri.toString()))
-                        else -> {
-                            try {
-                                val intent = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
-                                    setDataAndType(file.uri, file.mimeType ?: "*/*")
-                                    addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                    addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                                }
-                                context.startActivity(intent)
-                            } catch (e: Exception) {
-                                android.widget.Toast.makeText(context, "Cannot open document: ${e.message}", android.widget.Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                    }
+                    openFileItem(
+                        context = context,
+                        file = file,
+                        navController = navController,
+                        allFiles = mediaFiles,
+                        onExtract = { filesViewModel.compressFile(file.uri, file.name) },
+                        onFolderOpen = { /* Not applicable in media */ }
+                    )
                 }
             )
         }
@@ -412,57 +363,14 @@ fun AppNavigation(
                 onFilterChange = { filter -> searchViewModel.onFilterChange(filter) },
                 onBackClick = { navController.navigateUp() },
                 onFileOpen = { file ->
-                    val ext = file.extension.lowercase()
-                    val isAudio = file.mimeType?.startsWith("audio/") == true ||
-                            ext in com.fyllo.filemanager.ui.screens.AUDIO_EXTENSIONS
-                    val isMedia = file.mimeType?.startsWith("image/") == true ||
-                            file.mimeType?.startsWith("video/") == true ||
-                            ext in listOf("jpg", "jpeg", "png", "gif", "webp", "heic", "bmp", "mp4", "mkv", "avi", "mov", "3gp", "webm")
-
-                    when {
-                        isAudio -> {
-                            com.fyllo.filemanager.ui.screens.AudioPlaylist.files = listOf(file)
-                            com.fyllo.filemanager.ui.screens.AudioPlaylist.initialIndex = 0
-                            navController.navigate(Screen.AudioPlayer.route)
-                        }
-                        isMedia -> navController.navigate(Screen.MediaViewer.createRoute(file.uri.toString()))
-                        ext in listOf("zip", "rar", "7z", "tar", "gz", "tgz", "bz2") ->
-                            filesViewModel.extractFile(file.uri)
-                        ext.equals("apk", ignoreCase = true) || file.mimeType == "application/vnd.android.package-archive" || file.name.endsWith(".apk", ignoreCase = true) || file.path.endsWith(".apk", ignoreCase = true) ->
-                            com.fyllo.filemanager.core.ApkInstaller.installApk(context, file)
-                        ext == "pdf" -> navController.navigate(Screen.PdfViewer.createRoute(file.uri.toString()))
-                        ext in listOf("txt", "json", "xml", "kt", "py", "java", "csv", "md", "log", "html", "css", "js", "ts", "sh") ->
-                            navController.navigate(Screen.TextViewer.createRoute(file.uri.toString()))
-                        else -> {
-                            try {
-                                val intent = android.content.Intent(android.content.Intent.ACTION_VIEW)
-                                val authority = "${context.packageName}.fileprovider"
-                                val uriToLaunch = if (file.uri.scheme == "file") {
-                                    val javaFile = java.io.File(file.uri.path!!)
-                                    androidx.core.content.FileProvider.getUriForFile(context, authority, javaFile)
-                                } else {
-                                    file.uri
-                                }
-                                val mimeType = file.mimeType
-                                    ?: when (ext) {
-                                        "mp3", "wav", "ogg", "m4a", "flac" -> "audio/*"
-                                        "mp4", "mkv", "avi", "mov" -> "video/*"
-                                        "jpg", "jpeg", "png", "gif", "webp", "heic" -> "image/*"
-                                        "doc", "docx" -> "application/msword"
-                                        "xls", "xlsx" -> "application/vnd.ms-excel"
-                                        "ppt", "pptx" -> "application/vnd.ms-powerpoint"
-                                        "zip" -> "application/zip"
-                                        else -> "*/*"
-                                    }
-                                intent.setDataAndType(uriToLaunch, mimeType)
-                                intent.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                                context.startActivity(intent)
-                            } catch (e: Exception) {
-                                android.widget.Toast.makeText(context, "Cannot open: ${e.message}", android.widget.Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                    }
+                    openFileItem(
+                        context = context,
+                        file = file,
+                        navController = navController,
+                        allFiles = searchResults,
+                        onExtract = { filesViewModel.extractFile(file.uri) },
+                        onFolderOpen = { navController.navigate(Screen.Files.createRoute(file.uri.toString())) }
+                    )
                 },
                 onNavigateToFolder = { file ->
                     navController.navigate(Screen.Files.createRoute(file.uri.toString()))
@@ -563,4 +471,89 @@ fun AppNavigation(
         }
     }
 }
+
+/**
+ * Universal robust document and media opening helper.
+ * Handles in-app viewers (PDF, text, code, Word DOCX/DOC, ODT) and launches external
+ * office/system apps with properly granted FileProvider URIs for spreadsheets, presentations, etc.
+ */
+private fun openFileItem(
+    context: android.content.Context,
+    file: com.fyllo.filemanager.domain.model.FileItem,
+    navController: NavHostController,
+    allFiles: List<com.fyllo.filemanager.domain.model.FileItem>,
+    onExtract: () -> Unit = {},
+    onFolderOpen: () -> Unit = {}
+) {
+    if (file.isFolder) {
+        onFolderOpen()
+        return
+    }
+
+    val ext = file.extension.lowercase()
+    val isAudio = file.mimeType?.startsWith("audio/") == true ||
+            ext in com.fyllo.filemanager.ui.screens.AUDIO_EXTENSIONS
+    val isMedia = file.mimeType?.startsWith("image/") == true ||
+            file.mimeType?.startsWith("video/") == true ||
+            ext in listOf("jpg", "jpeg", "png", "gif", "webp", "heic", "bmp", "mp4", "mkv", "avi", "mov", "3gp", "webm", "ts", "flv", "wmv", "m4v")
+
+    when {
+        isAudio -> {
+            val audioFiles = allFiles.filter { f ->
+                f.mimeType?.startsWith("audio/") == true ||
+                f.extension.lowercase() in com.fyllo.filemanager.ui.screens.AUDIO_EXTENSIONS
+            }
+            val playlist = if (audioFiles.isEmpty()) listOf(file) else audioFiles
+            val index = playlist.indexOfFirst { it.uri == file.uri }.coerceAtLeast(0)
+            com.fyllo.filemanager.ui.screens.AudioPlaylist.files = playlist
+            com.fyllo.filemanager.ui.screens.AudioPlaylist.initialIndex = index
+            navController.navigate(Screen.AudioPlayer.route)
+        }
+        isMedia -> {
+            navController.navigate(Screen.MediaViewer.createRoute(file.uri.toString()))
+        }
+        ext in listOf("zip", "rar", "7z", "tar", "gz", "tgz", "bz2") -> {
+            onExtract()
+        }
+        ext.equals("apk", ignoreCase = true) || file.mimeType == "application/vnd.android.package-archive" || file.name.endsWith(".apk", ignoreCase = true) || file.path.endsWith(".apk", ignoreCase = true) -> {
+            com.fyllo.filemanager.core.ApkInstaller.installApk(context, file)
+        }
+        ext == "pdf" -> {
+            navController.navigate(Screen.PdfViewer.createRoute(file.uri.toString()))
+        }
+        ext in listOf(
+            "txt", "json", "xml", "kt", "py", "java", "csv", "tsv", "md", "log", 
+            "html", "htm", "css", "js", "ts", "sh", "doc", "docx", "odt", "rtf", 
+            "epub", "xls", "xlsx", "ods", "ppt", "pptx", "odp"
+        ) -> {
+            navController.navigate(Screen.TextViewer.createRoute(file.uri.toString()))
+        }
+        else -> {
+            // General external launcher
+            try {
+                val intent = android.content.Intent(android.content.Intent.ACTION_VIEW)
+                val authority = "${context.packageName}.fileprovider"
+                val uriToLaunch = if (file.uri.scheme == "file") {
+                    val javaFile = java.io.File(file.uri.path ?: file.path)
+                    androidx.core.content.FileProvider.getUriForFile(context, authority, javaFile)
+                } else {
+                    file.uri
+                }
+                val mimeType = file.mimeType ?: "*/*"
+                intent.setDataAndType(uriToLaunch, mimeType)
+                intent.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(android.content.Intent.createChooser(intent, "Open with"))
+            } catch (e: Exception) {
+                // Smooth fallback: try TextViewer preview if external app not found
+                try {
+                    navController.navigate(Screen.TextViewer.createRoute(file.uri.toString()))
+                } catch (_: Exception) {
+                    android.widget.Toast.makeText(context, "No app available to open this file", android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+}
+
 

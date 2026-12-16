@@ -43,6 +43,21 @@ class SettingsRepositoryImpl(context: Context) : SettingsRepository {
     private val _enableScrollSound = MutableStateFlow(prefs.getBoolean("enableScrollSound", true))
     override val enableScrollSound: Flow<Boolean> = _enableScrollSound
 
+    private val _liquidGlassBlur = MutableStateFlow(prefs.getFloat("liquidGlassBlur", 24f))
+    override val liquidGlassBlur: Flow<Float> = _liquidGlassBlur
+
+    private val _liquidGlassOpacity = MutableStateFlow(prefs.getFloat("liquidGlassOpacity", 0.70f))
+    override val liquidGlassOpacity: Flow<Float> = _liquidGlassOpacity
+
+    private val _liquidGlassTint = MutableStateFlow(prefs.getString("liquidGlassTint", "Crystal Blue") ?: "Crystal Blue")
+    override val liquidGlassTint: Flow<String> = _liquidGlassTint
+
+    private val _liquidGlassRefraction = MutableStateFlow(prefs.getBoolean("liquidGlassRefraction", true))
+    override val liquidGlassRefraction: Flow<Boolean> = _liquidGlassRefraction
+
+    private val _liquidGlassWallpaper = MutableStateFlow(prefs.getString("liquidGlassWallpaper", "") ?: "")
+    override val liquidGlassWallpaper: Flow<String> = _liquidGlassWallpaper
+
     override suspend fun setThemeMode(themeMode: String) {
         prefs.edit().putString("themeMode", themeMode).apply()
         _themeMode.value = themeMode
@@ -66,6 +81,31 @@ class SettingsRepositoryImpl(context: Context) : SettingsRepository {
     override suspend fun setEnableScrollSound(enabled: Boolean) {
         prefs.edit().putBoolean("enableScrollSound", enabled).apply()
         _enableScrollSound.value = enabled
+    }
+
+    override suspend fun setLiquidGlassBlur(blur: Float) {
+        prefs.edit().putFloat("liquidGlassBlur", blur).apply()
+        _liquidGlassBlur.value = blur
+    }
+
+    override suspend fun setLiquidGlassOpacity(opacity: Float) {
+        prefs.edit().putFloat("liquidGlassOpacity", opacity).apply()
+        _liquidGlassOpacity.value = opacity
+    }
+
+    override suspend fun setLiquidGlassTint(tint: String) {
+        prefs.edit().putString("liquidGlassTint", tint).apply()
+        _liquidGlassTint.value = tint
+    }
+
+    override suspend fun setLiquidGlassRefraction(enabled: Boolean) {
+        prefs.edit().putBoolean("liquidGlassRefraction", enabled).apply()
+        _liquidGlassRefraction.value = enabled
+    }
+
+    override suspend fun setLiquidGlassWallpaper(path: String) {
+        prefs.edit().putString("liquidGlassWallpaper", path).apply()
+        _liquidGlassWallpaper.value = path
     }
 
     override suspend fun setLanguage(language: String) {

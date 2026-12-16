@@ -32,6 +32,12 @@ interface FileRepository {
     suspend fun getLargestFiles(limit: Int = 50): List<FileItem>
     suspend fun getOldFiles(daysOld: Long = 180, limit: Int = 50): List<FileItem>
     suspend fun getDuplicateFiles(): List<FileItem>
+    suspend fun getDuplicateGroups(): List<com.fyllo.filemanager.domain.model.DuplicateGroup>
+    suspend fun scanEmptyFoldersAndZeroKbFiles(): com.fyllo.filemanager.domain.model.EmptyAndZeroCleanupScan
+    suspend fun deleteEmptyFoldersAndZeroKbFiles(
+        emptyFolders: List<String>,
+        zeroKbFiles: List<String>
+    ): com.fyllo.filemanager.domain.model.EmptyAndZeroCleanupResult
     suspend fun getFolderStorageSizes(): List<com.fyllo.filemanager.ui.screens.FolderSpaceItem>
     
     fun copyFiles(sourceUris: List<Uri>, destUri: Uri, conflictStrategy: com.fyllo.filemanager.domain.model.ConflictStrategy = com.fyllo.filemanager.domain.model.ConflictStrategy.KEEP_BOTH): Flow<FileOperationState>

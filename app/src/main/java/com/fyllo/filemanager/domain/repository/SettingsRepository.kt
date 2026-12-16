@@ -14,12 +14,22 @@ interface SettingsRepository {
     val isOnboardingCompleted: Flow<Boolean>
     val eInkMode: Flow<Boolean>
     val enableScrollSound: Flow<Boolean>
+    val liquidGlassBlur: Flow<Float>
+    val liquidGlassOpacity: Flow<Float>
+    val liquidGlassTint: Flow<String>
+    val liquidGlassRefraction: Flow<Boolean>
+    val liquidGlassWallpaper: Flow<String>
 
     suspend fun setThemeMode(mode: String)
     suspend fun setColorTheme(color: String)
     suspend fun setAmoledBlack(enabled: Boolean)
     suspend fun setEInkMode(enabled: Boolean)
     suspend fun setEnableScrollSound(enabled: Boolean)
+    suspend fun setLiquidGlassBlur(blur: Float)
+    suspend fun setLiquidGlassOpacity(opacity: Float)
+    suspend fun setLiquidGlassTint(tint: String)
+    suspend fun setLiquidGlassRefraction(enabled: Boolean)
+    suspend fun setLiquidGlassWallpaper(path: String)
     suspend fun setLanguage(language: String)
     suspend fun setShowHiddenFiles(show: Boolean)
     suspend fun setRecycleBinDuration(days: Int)

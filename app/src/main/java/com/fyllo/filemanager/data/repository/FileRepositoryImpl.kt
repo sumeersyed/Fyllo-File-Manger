@@ -24,6 +24,7 @@ import android.content.SharedPreferences
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Environment
+import com.fyllo.filemanager.core.nativeengine.RustStorageEngine
 import com.fyllo.filemanager.domain.model.AppItem
 
 class FileRepositoryImpl(
@@ -104,14 +105,7 @@ class FileRepositoryImpl(
                 val size = if (file.isFile) {
                     file.length()
                 } else {
-                    // Quick shallow or folder estimate for responsiveness
-                    try {
-                        var dirSize = 0L
-                        file.listFiles()?.forEach { child ->
-                            if (child.isFile) dirSize += child.length()
-                        }
-                        dirSize
-                    } catch (_: Exception) { 0L }
+                    computeFolderSizeFast(file)
                 }
 
                 result.add(
@@ -1216,6 +1210,17 @@ class FileRepositoryImpl(
     }
 
     override suspend fun getLargestFiles(limit: Int): List<FileItem> = withContext(Dispatchers.IO) {
+        if (RustStorageEngine.isAvailable) {
+            val native = RustStorageEngine.deepScan(
+                rootPath = Environment.getExternalStorageDirectory().absolutePath,
+                minLargeBytes = 1L,
+                daysOld = 180L,
+                maxResults = limit
+            )
+            if (native != null && native.largeFiles.isNotEmpty()) {
+                return@withContext native.largeFiles.take(limit)
+            }
+        }
         val result = mutableListOf<FileItem>()
         try {
             val projection = arrayOf(
@@ -1266,6 +1271,17 @@ class FileRepositoryImpl(
     }
 
     override suspend fun getOldFiles(daysOld: Long, limit: Int): List<FileItem> = withContext(Dispatchers.IO) {
+        if (RustStorageEngine.isAvailable) {
+            val native = RustStorageEngine.deepScan(
+                rootPath = Environment.getExternalStorageDirectory().absolutePath,
+                minLargeBytes = Long.MAX_VALUE,
+                daysOld = daysOld,
+                maxResults = limit
+            )
+            if (native != null && native.oldFiles.isNotEmpty()) {
+                return@withContext native.oldFiles.take(limit)
+            }
+        }
         val result = mutableListOf<FileItem>()
         try {
             val projection = arrayOf(
@@ -1365,36 +1381,511 @@ class FileRepositoryImpl(
                 }
             }
 
-            // Group by size and name or extension
+            // Group by size first, then confirm with MD5 hash for true duplicates
             val groupedBySize = candidates.groupBy { it.sizeBytes }
             for ((_, list) in groupedBySize) {
-                if (list.size > 1) {
-                    result.addAll(list)
+                if (list.size < 2) continue
+                // Compute MD5 for each file and group identical hashes
+                val byHash = mutableMapOf<String, MutableList<com.fyllo.filemanager.domain.model.FileItem>>()
+                for (item in list) {
+                    try {
+                        val hash = computeMd5(item.path)
+                        if (hash != null) {
+                            byHash.getOrPut(hash) { mutableListOf() }.add(item)
+                        }
+                    } catch (_: Exception) {}
+                }
+                for ((_, dupes) in byHash) {
+                    if (dupes.size > 1) result.addAll(dupes)
                 }
             }
         } catch (_: Exception) {}
-        result.take(50)
+        result.take(200)
+    }
+
+    private fun computeMd5(path: String): String? {
+        return try {
+            val md = java.security.MessageDigest.getInstance("MD5")
+            java.io.File(path).inputStream().buffered(65536).use { stream ->
+                val buf = ByteArray(65536)
+                var read: Int
+                while (stream.read(buf).also { read = it } != -1) {
+                    md.update(buf, 0, read)
+                }
+            }
+            md.digest().joinToString("") { "%02x".format(it) }
+        } catch (_: Exception) { null }
+    }
+
+    private fun computeFolderSizeFast(dir: File): Long {
+        var total = 0L
+        try {
+            val visited = HashSet<String>()
+            val queue = ArrayDeque<File>()
+            val rootCanonical = try { dir.canonicalPath } catch (_: Exception) { dir.absolutePath }
+            visited.add(rootCanonical)
+            queue.addLast(dir)
+
+            while (queue.isNotEmpty()) {
+                val current = queue.removeFirst()
+                val children = current.listFiles() ?: continue
+                for (child in children) {
+                    if (child.isFile) {
+                        total += child.length()
+                    } else if (child.isDirectory) {
+                        val canonical = try { child.canonicalPath } catch (_: Exception) { null }
+                        if (canonical != null && visited.add(canonical)) {
+                            queue.addLast(child)
+                        }
+                    }
+                }
+            }
+        } catch (_: Exception) {}
+        return total
+    }
+
+    private fun isExcludedStorageDir(dir: File, rootPath: String): Boolean {
+        val abs = dir.absolutePath
+        if (abs == rootPath) return false
+        val rel = abs.removePrefix(rootPath).trimStart('/')
+        if (rel.isEmpty()) return false
+        val lowerRel = rel.lowercase()
+        return lowerRel == "android/data" ||
+            lowerRel.startsWith("android/data/") ||
+            lowerRel == "android/obb" ||
+            lowerRel.startsWith("android/obb/") ||
+            lowerRel == ".trash" ||
+            lowerRel.startsWith(".trash/") ||
+            lowerRel == "safefolder" ||
+            lowerRel.startsWith("safefolder/") ||
+            lowerRel == "lost.dir" ||
+            lowerRel.startsWith("lost.dir/") ||
+            lowerRel == ".android_secure" ||
+            lowerRel.startsWith(".android_secure/")
+    }
+
+    private fun isProtectedTopLevelFolder(dir: File, rootPath: String): Boolean {
+        if (dir.absolutePath == rootPath) return true
+        val rel = dir.absolutePath.removePrefix(rootPath).trimStart('/')
+        if (rel.contains('/')) return false
+        return rel.lowercase() in setOf(
+            "android", "dcim", "download", "downloads", "documents",
+            "pictures", "movies", "music", "ringtones", "notifications",
+            "alarms", "podcasts", "audiobooks"
+        )
+    }
+
+    private fun computeQuickPartialHash(file: File): String? {
+        return try {
+            val len = file.length()
+            val md = java.security.MessageDigest.getInstance("MD5")
+            java.io.RandomAccessFile(file, "r").use { raf ->
+                val chunk = 4096
+                val buf = ByteArray(chunk)
+                val firstRead = raf.read(buf, 0, minOf(chunk.toLong(), len).toInt())
+                if (firstRead > 0) md.update(buf, 0, firstRead)
+                if (len > chunk * 2L) {
+                    raf.seek(len - chunk)
+                    val lastRead = raf.read(buf, 0, chunk)
+                    if (lastRead > 0) md.update(buf, 0, lastRead)
+                }
+            }
+            md.digest().joinToString("") { "%02x".format(it) }
+        } catch (_: Exception) { null }
+    }
+
+    private data class DirSignature(
+        val totalSize: Long,
+        val fileCount: Int,
+        val hash: String
+    )
+
+    override suspend fun getDuplicateGroups(): List<com.fyllo.filemanager.domain.model.DuplicateGroup> = withContext(Dispatchers.IO) {
+        if (RustStorageEngine.isAvailable) {
+            val native = RustStorageEngine.deepScan(
+                rootPath = Environment.getExternalStorageDirectory().absolutePath
+            )
+            if (native != null && native.duplicateGroups.isNotEmpty()) {
+                return@withContext native.duplicateGroups
+            }
+        }
+        val groups = mutableListOf<com.fyllo.filemanager.domain.model.DuplicateGroup>()
+        try {
+            val root = android.os.Environment.getExternalStorageDirectory()
+            val rootPath = root.absolutePath
+
+            val allFiles = mutableListOf<File>()
+            val allDirs = mutableListOf<File>()
+            val visitedDirs = HashSet<String>()
+
+            if (root.exists() && root.canRead()) {
+                val queue = ArrayDeque<File>()
+                val rootCanon = try { root.canonicalPath } catch (_: Exception) { rootPath }
+                visitedDirs.add(rootCanon)
+                queue.addLast(root)
+
+                while (queue.isNotEmpty()) {
+                    val dir = queue.removeFirst()
+                    if (dir != root && isExcludedStorageDir(dir, rootPath)) continue
+                    val children = dir.listFiles() ?: continue
+                    for (child in children) {
+                        if (child.isFile) {
+                            if (child.length() > 0L) {
+                                allFiles.add(child)
+                            }
+                        } else if (child.isDirectory && !isExcludedStorageDir(child, rootPath)) {
+                            val canon = try { child.canonicalPath } catch (_: Exception) { null }
+                            if (canon != null && visitedDirs.add(canon)) {
+                                allDirs.add(child)
+                                queue.addLast(child)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Fallback to MediaStore if direct filesystem walk yielded nothing (e.g. missing MANAGE_EXTERNAL_STORAGE)
+            if (allFiles.isEmpty()) {
+                val legacyFiles = getDuplicateFiles()
+                legacyFiles.groupBy { "${it.sizeBytes}_${it.name}" }.forEach { (key, items) ->
+                    if (items.size > 1) {
+                        groups.add(
+                            com.fyllo.filemanager.domain.model.DuplicateGroup(
+                                id = "file_$key",
+                                name = items.first().name,
+                                sizeBytes = items.first().sizeBytes,
+                                isFolder = false,
+                                items = items
+                            )
+                        )
+                    }
+                }
+                return@withContext groups
+            }
+
+            // 1. Exact Duplicate Files
+            val fileMd5Cache = HashMap<String, String>()
+            val filesBySize = allFiles.groupBy { it.length() }
+            for ((sizeBytes, sameSizeFiles) in filesBySize) {
+                if (sameSizeFiles.size < 2) continue
+
+                val candidates = if (sizeBytes > 8192L) {
+                    sameSizeFiles.groupBy { computeQuickPartialHash(it) }
+                        .filterKeys { it != null }
+                        .values
+                        .filter { it.size >= 2 }
+                        .flatten()
+                } else {
+                    sameSizeFiles
+                }
+
+                if (candidates.size < 2) continue
+
+                val byMd5 = mutableMapOf<String, MutableList<File>>()
+                for (f in candidates) {
+                    val md5 = computeMd5(f.absolutePath) ?: continue
+                    fileMd5Cache[f.absolutePath] = md5
+                    byMd5.getOrPut(md5) { mutableListOf() }.add(f)
+                }
+
+                for ((md5, dupes) in byMd5) {
+                    if (dupes.size >= 2) {
+                        val fileItems = dupes.sortedBy { it.absolutePath }.map { f ->
+                            FileItem(
+                                id = "file_${f.absolutePath.hashCode()}",
+                                name = f.name,
+                                uri = Uri.fromFile(f),
+                                path = f.absolutePath,
+                                isFolder = false,
+                                sizeBytes = sizeBytes,
+                                lastModified = f.lastModified(),
+                                mimeType = android.webkit.MimeTypeMap.getSingleton()
+                                    .getMimeTypeFromExtension(f.extension.lowercase()),
+                                extension = f.extension
+                            )
+                        }
+                        groups.add(
+                            com.fyllo.filemanager.domain.model.DuplicateGroup(
+                                id = "file_$md5",
+                                name = fileItems.first().name,
+                                sizeBytes = sizeBytes,
+                                isFolder = false,
+                                items = fileItems
+                            )
+                        )
+                    }
+                }
+            }
+
+            // 2. Exact Duplicate Folders (bottom-up deterministic structure + content hash)
+            val dirsBottomUp = allDirs.sortedByDescending { it.absolutePath.count { ch -> ch == '/' || ch == '\\' } }
+            val dirSignatures = HashMap<String, DirSignature>(dirsBottomUp.size)
+
+            for (dir in dirsBottomUp) {
+                val children = dir.listFiles()?.sortedBy { it.name } ?: continue
+                if (children.isEmpty()) {
+                    dirSignatures[dir.absolutePath] = DirSignature(0L, 0, "EMPTY")
+                    continue
+                }
+
+                val md = java.security.MessageDigest.getInstance("MD5")
+                var totalSize = 0L
+                var fileCount = 0
+                var valid = true
+
+                for (child in children) {
+                    if (child.isFile) {
+                        val len = child.length()
+                        val hash = if (len == 0L) {
+                            "0"
+                        } else {
+                            fileMd5Cache.getOrPut(child.absolutePath) {
+                                computeMd5(child.absolutePath) ?: run { valid = false; "" }
+                            }
+                        }
+                        if (!valid) break
+                        md.update("F:${child.name}:$len:$hash\n".toByteArray())
+                        totalSize += len
+                        fileCount += 1
+                    } else if (child.isDirectory) {
+                        val childSig = dirSignatures[child.absolutePath]
+                        if (childSig == null) {
+                            valid = false
+                            break
+                        }
+                        md.update("D:${child.name}:${childSig.totalSize}:${childSig.fileCount}:${childSig.hash}\n".toByteArray())
+                        totalSize += childSig.totalSize
+                        fileCount += childSig.fileCount
+                    }
+                }
+
+                if (valid) {
+                    val dirHash = md.digest().joinToString("") { "%02x".format(it) }
+                    dirSignatures[dir.absolutePath] = DirSignature(totalSize, fileCount, dirHash)
+                }
+            }
+
+            val duplicateDirGroupsRaw = allDirs
+                .mapNotNull { dir ->
+                    val sig = dirSignatures[dir.absolutePath] ?: return@mapNotNull null
+                    if (sig.fileCount <= 0) return@mapNotNull null
+                    dir to sig
+                }
+                .groupBy { (_, sig) -> "${sig.totalSize}_${sig.fileCount}_${sig.hash}" }
+                .values
+                .filter { it.size >= 2 }
+
+            // Track all directories that belong to any duplicate folder group so we can hide redundant child folders
+            val duplicateDirPaths = duplicateDirGroupsRaw.flatten().map { it.first.absolutePath }.toHashSet()
+
+            for (entryList in duplicateDirGroupsRaw) {
+                val dirs = entryList.map { it.first }
+                val sig = entryList.first().second
+                // Skip if ALL dirs in this group have a parent that is already a duplicate folder
+                val allHaveDuplicateParent = dirs.all { d ->
+                    val parent = d.parentFile?.absolutePath
+                    parent != null && duplicateDirPaths.contains(parent)
+                }
+                if (allHaveDuplicateParent) continue
+
+                val folderItems = dirs.sortedBy { it.absolutePath }.map { d ->
+                    val immediateCount = try { d.list()?.size ?: 0 } catch (_: Exception) { 0 }
+                    FileItem(
+                        id = "dir_${d.absolutePath.hashCode()}",
+                        name = d.name,
+                        uri = Uri.fromFile(d),
+                        path = d.absolutePath,
+                        isFolder = true,
+                        sizeBytes = sig.totalSize,
+                        lastModified = d.lastModified(),
+                        mimeType = null,
+                        extension = "",
+                        itemCount = immediateCount
+                    )
+                }
+                groups.add(
+                    com.fyllo.filemanager.domain.model.DuplicateGroup(
+                        id = "dir_${sig.hash}_${sig.totalSize}",
+                        name = folderItems.first().name,
+                        sizeBytes = sig.totalSize,
+                        isFolder = true,
+                        itemCount = sig.fileCount,
+                        items = folderItems
+                    )
+                )
+            }
+        } catch (_: Exception) {}
+
+        groups.sortedByDescending { it.sizeBytes * (it.items.size - 1).coerceAtLeast(1) }.take(200)
+    }
+
+    override suspend fun scanEmptyFoldersAndZeroKbFiles(): com.fyllo.filemanager.domain.model.EmptyAndZeroCleanupScan = withContext(Dispatchers.IO) {
+        val emptyFolders = mutableListOf<String>()
+        val zeroKbFiles = mutableListOf<String>()
+        try {
+            val root = android.os.Environment.getExternalStorageDirectory()
+            val rootPath = root.absolutePath
+            if (!root.exists() || !root.canRead()) {
+                return@withContext com.fyllo.filemanager.domain.model.EmptyAndZeroCleanupScan(emptyFolders, zeroKbFiles)
+            }
+
+            val visited = HashSet<String>()
+            val queue = ArrayDeque<File>()
+            val rootCanon = try { root.canonicalPath } catch (_: Exception) { rootPath }
+            visited.add(rootCanon)
+            queue.addLast(root)
+
+            while (queue.isNotEmpty()) {
+                val dir = queue.removeFirst()
+                if (dir != root && isExcludedStorageDir(dir, rootPath)) continue
+                val children = dir.listFiles() ?: continue
+
+                if (children.isEmpty()) {
+                    if (!isProtectedTopLevelFolder(dir, rootPath)) {
+                        emptyFolders.add(dir.absolutePath)
+                    }
+                    continue
+                }
+
+                for (child in children) {
+                    if (child.isFile) {
+                        val lowerName = child.name.lowercase()
+                        if (child.length() == 0L && lowerName != ".nomedia" && lowerName != ".keep" && lowerName != ".gitkeep") {
+                            zeroKbFiles.add(child.absolutePath)
+                        }
+                    } else if (child.isDirectory && !isExcludedStorageDir(child, rootPath)) {
+                        val canon = try { child.canonicalPath } catch (_: Exception) { null }
+                        if (canon != null && visited.add(canon)) {
+                            queue.addLast(child)
+                        }
+                    }
+                }
+            }
+        } catch (_: Exception) {}
+
+        com.fyllo.filemanager.domain.model.EmptyAndZeroCleanupScan(
+            emptyFolders = emptyFolders.sorted(),
+            zeroKbFiles = zeroKbFiles.sorted()
+        )
+    }
+
+    override suspend fun deleteEmptyFoldersAndZeroKbFiles(
+        emptyFolders: List<String>,
+        zeroKbFiles: List<String>
+    ): com.fyllo.filemanager.domain.model.EmptyAndZeroCleanupResult = withContext(Dispatchers.IO) {
+        var deletedFilesCount = 0
+        var deletedFoldersCount = 0
+        val rootPath = android.os.Environment.getExternalStorageDirectory().absolutePath
+        val candidateParents = LinkedHashSet<File>()
+
+        // 1. Delete 0 KB files
+        for (path in zeroKbFiles) {
+            try {
+                val f = File(path)
+                if (f.exists() && f.isFile && f.length() == 0L) {
+                    val parent = f.parentFile
+                    if (f.delete()) {
+                        deletedFilesCount++
+                        purgePathFromMediaStore(path, Uri.fromFile(f))
+                        if (parent != null) candidateParents.add(parent)
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+
+        // 2. Delete empty folders deepest-first
+        val sortedFolders = emptyFolders.sortedByDescending { it.length }
+        for (path in sortedFolders) {
+            try {
+                val d = File(path)
+                if (d.exists() && d.isDirectory && !isProtectedTopLevelFolder(d, rootPath) && !isExcludedStorageDir(d, rootPath)) {
+                    val children = d.listFiles()
+                    if (children != null && children.isEmpty()) {
+                        val parent = d.parentFile
+                        if (d.delete()) {
+                            deletedFoldersCount++
+                            if (parent != null) candidateParents.add(parent)
+                        }
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+
+        // 3. Clean up parent folders that became empty after deleting 0KB files or nested empty folders
+        if (emptyFolders.isNotEmpty() || zeroKbFiles.isNotEmpty()) {
+            val parentsQueue = ArrayDeque<File>()
+            candidateParents.forEach { parentsQueue.addLast(it) }
+            while (parentsQueue.isNotEmpty()) {
+                val p = parentsQueue.removeFirst()
+                try {
+                    if (p.exists() && p.isDirectory &&
+                        p.absolutePath != rootPath &&
+                        !isProtectedTopLevelFolder(p, rootPath) &&
+                        !isExcludedStorageDir(p, rootPath)
+                    ) {
+                        val children = p.listFiles()
+                        if (children != null && children.isEmpty()) {
+                            val grandParent = p.parentFile
+                            if (p.delete()) {
+                                deletedFoldersCount++
+                                if (grandParent != null) parentsQueue.addLast(grandParent)
+                            }
+                        }
+                    }
+                } catch (_: Exception) {}
+            }
+        }
+
+        com.fyllo.filemanager.domain.model.EmptyAndZeroCleanupResult(
+            deletedEmptyFolders = deletedFoldersCount,
+            deletedZeroKbFiles = deletedFilesCount
+        )
     }
 
     override suspend fun getFolderStorageSizes(): List<com.fyllo.filemanager.ui.screens.FolderSpaceItem> = withContext(Dispatchers.IO) {
         val list = mutableListOf<com.fyllo.filemanager.ui.screens.FolderSpaceItem>()
-        val root = android.os.Environment.getExternalStorageDirectory()
         try {
-            val subDirs = root.listFiles()?.filter { file -> file.isDirectory && !file.name.startsWith(".") } ?: emptyList()
-            for (dir in subDirs) {
-                var size = 0L
-                try {
-                    dir.walkTopDown().maxDepth(4).filter { it.isFile }.forEach { f: File ->
-                        size += f.length()
+            // Use MediaStore to get sizes per top-level directory — no filesystem walking
+            val projection = arrayOf(
+                MediaStore.Files.FileColumns.DATA,
+                MediaStore.Files.FileColumns.SIZE
+            )
+            val selection = "${MediaStore.Files.FileColumns.SIZE} > 0"
+            val folderMap = mutableMapOf<String, Long>()
+            val root = android.os.Environment.getExternalStorageDirectory().absolutePath
+
+            context.contentResolver.query(
+                MediaStore.Files.getContentUri("external"),
+                projection,
+                selection,
+                null,
+                null
+            )?.use { cursor ->
+                val dataCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.DATA)
+                val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.SIZE)
+                while (cursor.moveToNext()) {
+                    val path = cursor.getString(dataCol) ?: continue
+                    val size = cursor.getLong(sizeCol)
+                    // Get top-level folder name under root
+                    val relative = if (path.startsWith(root)) path.removePrefix(root).trimStart('/') else continue
+                    val topFolder = relative.substringBefore('/')
+                    if (topFolder.isNotBlank() && !topFolder.startsWith('.')) {
+                        folderMap[topFolder] = (folderMap[topFolder] ?: 0L) + size
                     }
-                } catch (_: Exception) {}
-                if (size > 0L) {
-                    list.add(com.fyllo.filemanager.ui.screens.FolderSpaceItem(name = dir.name, sizeBytes = size, path = dir.absolutePath))
                 }
             }
-            list.sortByDescending { it.sizeBytes }
+            folderMap.entries
+                .sortedByDescending { it.value }
+                .take(10)
+                .forEach { (name, size) ->
+                    list.add(com.fyllo.filemanager.ui.screens.FolderSpaceItem(
+                        name = name,
+                        sizeBytes = size,
+                        path = "$root/$name"
+                    ))
+                }
         } catch (_: Exception) {}
-        list.take(8)
+        list
     }
 
     private fun resolveTargetDirectory(destUri: Uri): File {
@@ -1529,15 +2020,24 @@ class FileRepositoryImpl(
                     } else {
                         getUniqueDestFile(destDir, srcFile.name)
                     }
-                    srcFile.inputStream().use { input ->
-                        targetFile.outputStream().use { output ->
-                            val buffer = ByteArray(64 * 1024)
-                            var read: Int
-                            while (input.read(buffer).also { read = it } != -1) {
-                                output.write(buffer, 0, read)
-                                processedBytes += read
-                                val progress = (processedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
-                                emit(FileOperationState.Running(progress, srcFile.name, processedBytes, totalBytes))
+                    val copiedNative = if (RustStorageEngine.isAvailable && srcFile.length() >= 256L * 1024L) {
+                        RustStorageEngine.fastCopy(srcFile.absolutePath, targetFile.absolutePath)
+                    } else -1L
+                    if (copiedNative >= 0L) {
+                        processedBytes += copiedNative
+                        val progress = (processedBytes.toFloat() / totalBytes.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+                        emit(FileOperationState.Running(progress, srcFile.name, processedBytes, totalBytes))
+                    } else {
+                        srcFile.inputStream().use { input ->
+                            targetFile.outputStream().use { output ->
+                                val buffer = ByteArray(64 * 1024)
+                                var read: Int
+                                while (input.read(buffer).also { read = it } != -1) {
+                                    output.write(buffer, 0, read)
+                                    processedBytes += read
+                                    val progress = (processedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+                                    emit(FileOperationState.Running(progress, srcFile.name, processedBytes, totalBytes))
+                                }
                             }
                         }
                     }
@@ -1728,8 +2228,13 @@ class FileRepositoryImpl(
                 val file = File(path)
                 if (file.exists()) {
                     if (permanent) {
-                        val deleted = if (file.isDirectory) file.deleteRecursively() else file.delete()
-                        if (!deleted && file.exists()) allSuccess = false
+                        val nativeRes = if (RustStorageEngine.isAvailable) {
+                            RustStorageEngine.deletePaths(listOf(file.absolutePath))
+                        } else null
+                        if (nativeRes == null || nativeRes.deletedCount == 0) {
+                            val deleted = if (file.isDirectory) file.deleteRecursively() else file.delete()
+                            if (!deleted && file.exists()) allSuccess = false
+                        }
                     } else {
                         val success = trashManager.moveToTrash(file)
                         if (!success) allSuccess = false
@@ -1885,27 +2390,48 @@ class FileRepositoryImpl(
             }
             zipFile = createdZipFile
             zipFile.parentFile?.mkdirs()
+            val destZipCanonical = zipFile.canonicalPath
 
             val filesToCompress = mutableListOf<Pair<File, String>>()
+            val virtualStreams = mutableListOf<Pair<Uri, String>>()
             var totalBytes = 0L
 
             for (uri in sourceUris) {
-                val file = resolveFileFromUri(uri) ?: continue
-                if (file.isDirectory) {
-                    val rootParent = file.parentFile ?: file
-                    file.walkTopDown().forEach { f ->
-                        val relPath = f.relativeTo(rootParent).path.replace('\\', '/')
-                        if (f.isDirectory) {
-                            val dirEntryPath = if (relPath.endsWith("/")) relPath else "$relPath/"
-                            filesToCompress.add(Pair(f, dirEntryPath))
-                        } else {
-                            filesToCompress.add(Pair(f, relPath))
-                            totalBytes += f.length()
+                val file = resolveFileFromUri(uri)
+                if (file != null && file.exists()) {
+                    if (file.isDirectory) {
+                        val rootParent = file.parentFile ?: file
+                        file.walkTopDown().forEach { f ->
+                            if (f.canonicalPath == destZipCanonical) return@forEach
+                            val relPath = f.relativeTo(rootParent).path.replace('\\', '/')
+                            if (f.isDirectory) {
+                                val dirEntryPath = if (relPath.endsWith("/")) relPath else "$relPath/"
+                                filesToCompress.add(Pair(f, dirEntryPath))
+                            } else {
+                                filesToCompress.add(Pair(f, relPath))
+                                totalBytes += f.length()
+                            }
+                        }
+                    } else {
+                        if (file.canonicalPath != destZipCanonical) {
+                            filesToCompress.add(Pair(file, file.name))
+                            totalBytes += file.length()
                         }
                     }
                 } else {
-                    filesToCompress.add(Pair(file, file.name))
-                    totalBytes += file.length()
+                    // Fallback for content:// or virtual non-file URI
+                    var name = uri.lastPathSegment ?: "file_${System.currentTimeMillis()}"
+                    var size = 0L
+                    try {
+                        context.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.SIZE), null, null, null)?.use { cursor ->
+                            if (cursor.moveToFirst()) {
+                                name = cursor.getString(0) ?: name
+                                size = cursor.getLong(1)
+                            }
+                        }
+                    } catch (_: Exception) { }
+                    virtualStreams.add(Pair(uri, name))
+                    totalBytes += size.coerceAtLeast(1024L)
                 }
             }
 
@@ -1913,9 +2439,15 @@ class FileRepositoryImpl(
             var processedBytes = 0L
             var lastEmitTime = 0L
             val usedEntryNames = mutableSetOf<String>()
+            val buffer = ByteArray(65536) // 64 KB cache-friendly buffer
 
-            java.util.zip.ZipOutputStream(java.io.BufferedOutputStream(java.io.FileOutputStream(zipFile), 1024 * 1024)).use { zos ->
-                zos.setLevel(java.util.zip.Deflater.BEST_SPEED)
+            val alreadyCompressedExts = setOf(
+                "zip", "gz", "tgz", "bz2", "xz", "7z", "rar", "apk", "jar",
+                "mp4", "mkv", "avi", "mov", "webm", "mp3", "m4a", "aac", "flac", "ogg",
+                "jpg", "jpeg", "png", "webp", "gif"
+            )
+
+            java.util.zip.ZipOutputStream(java.io.BufferedOutputStream(java.io.FileOutputStream(zipFile), 65536)).use { zos ->
                 for ((file, entryNameRaw) in filesToCompress) {
                     kotlinx.coroutines.currentCoroutineContext().ensureActive()
                     var entryName = entryNameRaw.replace('\\', '/')
@@ -1938,20 +2470,28 @@ class FileRepositoryImpl(
 
                     if (file.isDirectory) {
                         val entry = java.util.zip.ZipEntry(if (entryName.endsWith("/")) entryName else "$entryName/")
+                        entry.time = file.lastModified()
                         zos.putNextEntry(entry)
                         zos.closeEntry()
                     } else {
+                        val ext = file.extension.lowercase()
+                        if (ext in alreadyCompressedExts) {
+                            zos.setLevel(java.util.zip.Deflater.BEST_SPEED)
+                        } else {
+                            zos.setLevel(java.util.zip.Deflater.DEFAULT_COMPRESSION)
+                        }
+
                         val entry = java.util.zip.ZipEntry(entryName)
+                        entry.time = file.lastModified()
                         zos.putNextEntry(entry)
-                        java.io.BufferedInputStream(file.inputStream(), 1024 * 1024).use { input ->
-                            val buffer = ByteArray(1024 * 1024)
+                        java.io.BufferedInputStream(file.inputStream(), 65536).use { input ->
                             var read: Int
                             while (input.read(buffer).also { read = it } != -1) {
                                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
                                 zos.write(buffer, 0, read)
                                 processedBytes += read
                                 val currentTime = System.currentTimeMillis()
-                                if (currentTime - lastEmitTime >= 100 || processedBytes >= totalBytes) {
+                                if (currentTime - lastEmitTime >= 80 || processedBytes >= totalBytes) {
                                     lastEmitTime = currentTime
                                     val progress = (processedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
                                     emit(FileOperationState.Running(progress, file.name, processedBytes, totalBytes, "ZIP"))
@@ -1961,11 +2501,41 @@ class FileRepositoryImpl(
                         zos.closeEntry()
                     }
                 }
+
+                // Process virtual content streams if any
+                for ((vUri, vName) in virtualStreams) {
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                    var entryName = vName.replace('\\', '/')
+                    if (entryName in usedEntryNames) {
+                        entryName = "file_${System.currentTimeMillis()}_$entryName"
+                    }
+                    usedEntryNames.add(entryName)
+
+                    val entry = java.util.zip.ZipEntry(entryName)
+                    zos.putNextEntry(entry)
+                    context.contentResolver.openInputStream(vUri)?.let { inputStream ->
+                        java.io.BufferedInputStream(inputStream, 65536).use { input ->
+                            var read: Int
+                            while (input.read(buffer).also { read = it } != -1) {
+                                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                                zos.write(buffer, 0, read)
+                                processedBytes += read
+                                val currentTime = System.currentTimeMillis()
+                                if (currentTime - lastEmitTime >= 80 || processedBytes >= totalBytes) {
+                                    lastEmitTime = currentTime
+                                    val progress = (processedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+                                    emit(FileOperationState.Running(progress, vName, processedBytes, totalBytes, "ZIP"))
+                                }
+                            }
+                        }
+                    }
+                    zos.closeEntry()
+                }
             }
 
             try {
                 android.media.MediaScannerConnection.scanFile(context, arrayOf(zipFile.absolutePath), null, null)
-            } catch (e: Exception) { }
+            } catch (_: Exception) { }
 
             emit(FileOperationState.Completed)
         } catch (e: Exception) {
@@ -1994,7 +2564,7 @@ class FileRepositoryImpl(
                                 name = cursor.getString(0)
                             }
                         }
-                    } catch (e: Exception) { }
+                    } catch (_: Exception) { }
                 }
                 name ?: sourceUri.lastPathSegment ?: "Extracted"
             }
@@ -2005,6 +2575,7 @@ class FileRepositoryImpl(
             var totalBytes = 0L
             var processedBytes = 0L
             var lastEmitTime = 0L
+            val buffer = ByteArray(65536) // 64 KB cache-friendly buffer
 
             if (ext == "gz" || ext == "tgz" || sourceFileName.lowercase().endsWith(".tar.gz")) {
                 val extractTargetDir = getUniqueDestFile(parentDestDir, archiveNameWithoutExt)
@@ -2017,40 +2588,48 @@ class FileRepositoryImpl(
                     return@flow
                 }
                 
-                java.util.zip.GZIPInputStream(java.io.BufferedInputStream(inputStream, 1024 * 1024)).use { gzos ->
-                    val outputFile = File(extractTargetDir, archiveNameWithoutExt)
-                    java.io.BufferedOutputStream(java.io.FileOutputStream(outputFile), 1024 * 1024).use { out ->
-                        val buffer = ByteArray(1024 * 1024)
+                totalBytes = if (srcFile != null && srcFile.length() > 0) srcFile.length() else 1024L * 1024L
+                val outputFile = File(extractTargetDir, archiveNameWithoutExt)
+                
+                java.util.zip.GZIPInputStream(java.io.BufferedInputStream(inputStream, 65536)).use { gzos ->
+                    java.io.BufferedOutputStream(java.io.FileOutputStream(outputFile), 65536).use { out ->
                         var read: Int
                         while (gzos.read(buffer).also { read = it } != -1) {
                             kotlinx.coroutines.currentCoroutineContext().ensureActive()
                             out.write(buffer, 0, read)
                             processedBytes += read
                             val currentTime = System.currentTimeMillis()
-                            if (currentTime - lastEmitTime >= 100) {
+                            if (currentTime - lastEmitTime >= 80) {
                                 lastEmitTime = currentTime
-                                emit(FileOperationState.Running(0.5f, outputFile.name, processedBytes, processedBytes, "UNZIP"))
+                                val progress = (processedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 0.99f)
+                                emit(FileOperationState.Running(progress, outputFile.name, processedBytes, totalBytes, "UNZIP"))
                             }
                         }
                     }
                 }
                 try {
-                    android.media.MediaScannerConnection.scanFile(context, arrayOf(extractTargetDir.absolutePath), null, null)
-                } catch (e: Exception) { }
+                    android.media.MediaScannerConnection.scanFile(context, arrayOf(outputFile.absolutePath), null, null)
+                } catch (_: Exception) { }
             } else {
                 if (srcFile != null && srcFile.exists()) {
-                    val jZipFile = java.util.zip.ZipFile(srcFile)
+                    val jZipFile = java.util.zip.ZipFile(srcFile, java.nio.charset.StandardCharsets.UTF_8)
                     val entriesList = mutableListOf<java.util.zip.ZipEntry>()
                     val entriesEnum = jZipFile.entries()
                     var firstRootDir: String? = null
                     var hasSingleRootDir = true
+                    var hasUnknownSizes = false
 
                     while (entriesEnum.hasMoreElements()) {
                         kotlinx.coroutines.currentCoroutineContext().ensureActive()
                         val entry = entriesEnum.nextElement()
                         entriesList.add(entry)
                         if (!entry.isDirectory) {
-                            totalBytes += entry.size.coerceAtLeast(0L)
+                            val size = entry.size
+                            if (size >= 0) {
+                                totalBytes += size
+                            } else {
+                                hasUnknownSizes = true
+                            }
                         }
                         
                         val name = entry.name.replace('\\', '/')
@@ -2068,7 +2647,9 @@ class FileRepositoryImpl(
                     }
 
                     if (firstRootDir == null) hasSingleRootDir = false
-                    if (totalBytes <= 0L) totalBytes = 1L
+                    if (hasUnknownSizes || totalBytes <= 0L) {
+                        totalBytes = srcFile.length().coerceAtLeast(1L)
+                    }
 
                     val extractTargetDir = if (hasSingleRootDir) {
                         parentDestDir
@@ -2076,30 +2657,34 @@ class FileRepositoryImpl(
                         getUniqueDestFile(parentDestDir, archiveNameWithoutExt).also { it.mkdirs() }
                     }
                     if (!hasSingleRootDir) createdTargetDir = extractTargetDir
+                    val baseCanonical = extractTargetDir.canonicalPath
+                    val createdFiles = mutableListOf<String>()
 
                     for (entry in entriesList) {
                         kotlinx.coroutines.currentCoroutineContext().ensureActive()
                         val normalizedName = entry.name.replace('\\', '/')
                         val newFile = File(extractTargetDir, normalizedName)
+                        val targetCanonical = newFile.canonicalPath
 
-                        if (!newFile.canonicalPath.startsWith(extractTargetDir.canonicalPath)) {
+                        // Strict Zip Slip Protection
+                        if (!targetCanonical.startsWith(baseCanonical + File.separator) && targetCanonical != baseCanonical) {
                             continue
                         }
 
                         if (entry.isDirectory) {
                             newFile.mkdirs()
+                            if (entry.time > 0) newFile.setLastModified(entry.time)
                         } else {
                             newFile.parentFile?.mkdirs()
                             jZipFile.getInputStream(entry).use { input ->
-                                java.io.BufferedOutputStream(java.io.FileOutputStream(newFile), 1024 * 1024).use { output ->
-                                    val buffer = ByteArray(1024 * 1024)
+                                java.io.BufferedOutputStream(java.io.FileOutputStream(newFile), 65536).use { output ->
                                     var read: Int
                                     while (input.read(buffer).also { read = it } != -1) {
                                         kotlinx.coroutines.currentCoroutineContext().ensureActive()
                                         output.write(buffer, 0, read)
                                         processedBytes += read
                                         val currentTime = System.currentTimeMillis()
-                                        if (currentTime - lastEmitTime >= 100 || processedBytes >= totalBytes) {
+                                        if (currentTime - lastEmitTime >= 80 || processedBytes >= totalBytes) {
                                             lastEmitTime = currentTime
                                             val progress = (processedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
                                             emit(FileOperationState.Running(progress, newFile.name, processedBytes, totalBytes, "UNZIP"))
@@ -2107,13 +2692,19 @@ class FileRepositoryImpl(
                                     }
                                 }
                             }
+                            if (entry.time > 0) newFile.setLastModified(entry.time)
+                            if (createdFiles.size < 500) createdFiles.add(newFile.absolutePath)
                         }
                     }
                     jZipFile.close()
 
                     try {
-                        android.media.MediaScannerConnection.scanFile(context, arrayOf(extractTargetDir.absolutePath), null, null)
-                    } catch (e: Exception) { }
+                        if (createdFiles.isNotEmpty()) {
+                            android.media.MediaScannerConnection.scanFile(context, createdFiles.toTypedArray(), null, null)
+                        } else {
+                            android.media.MediaScannerConnection.scanFile(context, arrayOf(extractTargetDir.absolutePath), null, null)
+                        }
+                    } catch (_: Exception) { }
                 } else {
                     val inputStream = context.contentResolver.openInputStream(sourceUri)
                     if (inputStream == null) {
@@ -2123,39 +2714,45 @@ class FileRepositoryImpl(
 
                     val streamSize = try {
                         context.contentResolver.openAssetFileDescriptor(sourceUri, "r")?.use { it.length } ?: 1L
-                    } catch (e: Exception) { 1L }
+                    } catch (_: Exception) { 1L }
                     totalBytes = if (streamSize > 0L) streamSize else 1L
 
                     val extractTargetDir = getUniqueDestFile(parentDestDir, archiveNameWithoutExt)
                     extractTargetDir.mkdirs()
                     createdTargetDir = extractTargetDir
+                    val baseCanonical = extractTargetDir.canonicalPath
+                    val createdFiles = mutableListOf<String>()
 
-                    java.util.zip.ZipInputStream(java.io.BufferedInputStream(inputStream, 1024 * 1024)).use { zis ->
+                    java.util.zip.ZipInputStream(java.io.BufferedInputStream(inputStream, 65536)).use { zis ->
                         var entry = zis.nextEntry
                         while (entry != null) {
                             kotlinx.coroutines.currentCoroutineContext().ensureActive()
                             val normalizedName = entry.name.replace('\\', '/')
                             val newFile = File(extractTargetDir, normalizedName)
-                            if (newFile.canonicalPath.startsWith(extractTargetDir.canonicalPath)) {
+                            val targetCanonical = newFile.canonicalPath
+
+                            if (targetCanonical.startsWith(baseCanonical + File.separator) || targetCanonical == baseCanonical) {
                                 if (entry.isDirectory) {
                                     newFile.mkdirs()
+                                    if (entry.time > 0) newFile.setLastModified(entry.time)
                                 } else {
                                     newFile.parentFile?.mkdirs()
-                                    java.io.BufferedOutputStream(java.io.FileOutputStream(newFile), 1024 * 1024).use { output ->
-                                        val buffer = ByteArray(1024 * 1024)
+                                    java.io.BufferedOutputStream(java.io.FileOutputStream(newFile), 65536).use { output ->
                                         var read: Int
                                         while (zis.read(buffer).also { read = it } != -1) {
                                             kotlinx.coroutines.currentCoroutineContext().ensureActive()
                                             output.write(buffer, 0, read)
                                             processedBytes += read
                                             val currentTime = System.currentTimeMillis()
-                                            if (currentTime - lastEmitTime >= 100 || processedBytes >= totalBytes) {
+                                            if (currentTime - lastEmitTime >= 80 || processedBytes >= totalBytes) {
                                                 lastEmitTime = currentTime
                                                 val progress = (processedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
                                                 emit(FileOperationState.Running(progress, newFile.name, processedBytes, totalBytes, "UNZIP"))
                                             }
                                         }
                                     }
+                                    if (entry.time > 0) newFile.setLastModified(entry.time)
+                                    if (createdFiles.size < 500) createdFiles.add(newFile.absolutePath)
                                 }
                             }
                             zis.closeEntry()
@@ -2164,8 +2761,12 @@ class FileRepositoryImpl(
                     }
 
                     try {
-                        android.media.MediaScannerConnection.scanFile(context, arrayOf(extractTargetDir.absolutePath), null, null)
-                    } catch (e: Exception) { }
+                        if (createdFiles.isNotEmpty()) {
+                            android.media.MediaScannerConnection.scanFile(context, createdFiles.toTypedArray(), null, null)
+                        } else {
+                            android.media.MediaScannerConnection.scanFile(context, arrayOf(extractTargetDir.absolutePath), null, null)
+                        }
+                    } catch (_: Exception) { }
                 }
             }
             emit(FileOperationState.Completed)

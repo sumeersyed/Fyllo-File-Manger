@@ -55,10 +55,18 @@ fun FileOptionsBottomSheet(
 ) {
     val sheetState = rememberModalBottomSheetState()
 
+    val glassConfig = com.fyllo.filemanager.ui.theme.LocalLiquidGlassConfig.current
+    val isLiquidGlass = glassConfig.isEnabled
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = androidx.compose.material3.MaterialTheme.colorScheme.surface
+        containerColor = if (isLiquidGlass) {
+            Color(0xFF0C1635).copy(alpha = glassConfig.opacity.coerceAtLeast(0.75f))
+        } else {
+            androidx.compose.material3.MaterialTheme.colorScheme.surface
+        },
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     ) {
         Column(
             modifier = Modifier
@@ -67,31 +75,35 @@ fun FileOptionsBottomSheet(
         ) {
             Text(
                 text = fileName,
-                color = androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
+                color = if (isLiquidGlass) Color.White else androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
                 fontSize = 18.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp)
+                modifier = Modifier
+                    .padding(horizontal = 24.dp, vertical = 12.dp)
+                    .fluidStaggeredEntrance(0)
             )
 
-            FileOptionItem(icon = Icons.Default.Share, text = "Share", onClick = onShareClick)
-            FileOptionItem(icon = Icons.Default.ContentCopy, text = "Copy (to Clipboard)", onClick = onCopyClipboardClick)
-            FileOptionItem(icon = Icons.Default.DriveFileMove, text = "Move / Cut (to Clipboard)", onClick = onCutClipboardClick)
-            FileOptionItem(icon = Icons.Outlined.DriveFileRenameOutline, text = "Rename", onClick = onRenameClick)
+            var itemIndex = 1
+            FileOptionItem(icon = Icons.Default.Share, text = "Share", modifier = Modifier.fluidStaggeredEntrance(itemIndex++), onClick = onShareClick)
+            FileOptionItem(icon = Icons.Default.ContentCopy, text = "Copy (to Clipboard)", modifier = Modifier.fluidStaggeredEntrance(itemIndex++), onClick = onCopyClipboardClick)
+            FileOptionItem(icon = Icons.Default.DriveFileMove, text = "Move / Cut (to Clipboard)", modifier = Modifier.fluidStaggeredEntrance(itemIndex++), onClick = onCutClipboardClick)
+            FileOptionItem(icon = Icons.Outlined.DriveFileRenameOutline, text = "Rename", modifier = Modifier.fluidStaggeredEntrance(itemIndex++), onClick = onRenameClick)
             if (isArchive) {
-                FileOptionItem(icon = Icons.Default.Unarchive, text = "Extract Archive", onClick = onExtractClick)
+                FileOptionItem(icon = Icons.Default.Unarchive, text = "Extract Archive", modifier = Modifier.fluidStaggeredEntrance(itemIndex++), onClick = onExtractClick)
             } else {
-                FileOptionItem(icon = Icons.Default.Compress, text = "Compress to Zip", onClick = onCompressClick)
+                FileOptionItem(icon = Icons.Default.Compress, text = "Compress to Zip", modifier = Modifier.fluidStaggeredEntrance(itemIndex++), onClick = onCompressClick)
             }
-            FileOptionItem(icon = Icons.Default.Info, text = "Details", onClick = onDetailsClick)
-            FileOptionItem(icon = Icons.Default.Favorite, text = "Add to Favorites", onClick = onFavoriteClick)
-            FileOptionItem(icon = Icons.Default.Lock, text = "Move to Vault", onClick = onSafeFolderClick)
+            FileOptionItem(icon = Icons.Default.Info, text = "Details", modifier = Modifier.fluidStaggeredEntrance(itemIndex++), onClick = onDetailsClick)
+            FileOptionItem(icon = Icons.Default.Favorite, text = "Add to Favorites", modifier = Modifier.fluidStaggeredEntrance(itemIndex++), onClick = onFavoriteClick)
+            FileOptionItem(icon = Icons.Default.Lock, text = "Move to Vault", modifier = Modifier.fluidStaggeredEntrance(itemIndex++), onClick = onSafeFolderClick)
             
             FileOptionItem(
                 icon = Icons.Default.Delete,
                 text = "Delete",
                 color = androidx.compose.material3.MaterialTheme.colorScheme.error,
+                modifier = Modifier.fluidStaggeredEntrance(itemIndex++),
                 onClick = onDeleteClick
             )
         }
@@ -102,11 +114,19 @@ fun FileOptionsBottomSheet(
 fun FileOptionItem(
     icon: ImageVector,
     text: String,
+    modifier: Modifier = Modifier,
     color: Color = androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
     onClick: () -> Unit
 ) {
+    val glassConfig = com.fyllo.filemanager.ui.theme.LocalLiquidGlassConfig.current
+    val itemColor = if (glassConfig.isEnabled && color == androidx.compose.material3.MaterialTheme.colorScheme.onSurface) {
+        Color.White.copy(alpha = 0.92f)
+    } else {
+        color
+    }
+
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
             .padding(horizontal = 24.dp, vertical = 14.dp),
@@ -115,13 +135,13 @@ fun FileOptionItem(
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = color,
+            tint = itemColor,
             modifier = Modifier.size(24.dp)
         )
         Spacer(modifier = Modifier.width(16.dp))
         Text(
             text = text,
-            color = color,
+            color = itemColor,
             fontSize = 15.sp,
             fontWeight = FontWeight.Medium
         )

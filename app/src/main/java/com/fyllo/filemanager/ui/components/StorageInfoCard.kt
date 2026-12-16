@@ -44,6 +44,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fyllo.filemanager.ui.theme.LocalEInkMode
+import com.fyllo.filemanager.ui.theme.liquidGlassSurface
 
 @Composable
 fun StorageInfoCard(
@@ -71,6 +72,7 @@ fun StorageInfoCard(
     )
 
     val shape = RoundedCornerShape(24.dp)
+    val glassConfig = com.fyllo.filemanager.ui.theme.LocalLiquidGlassConfig.current
     val cardModifier = if (isEInk) {
         modifier
             .fillMaxWidth()
@@ -79,6 +81,12 @@ fun StorageInfoCard(
             .clickable(onClick = onClick)
             .background(Color.Transparent)
             .padding(18.dp)
+    } else if (glassConfig.isEnabled) {
+        modifier
+            .fillMaxWidth()
+            .liquidGlassSurface(shape = shape, borderWidth = 1.2.dp)
+            .clickable(onClick = onClick)
+            .padding(20.dp)
     } else {
         modifier
             .fillMaxWidth()

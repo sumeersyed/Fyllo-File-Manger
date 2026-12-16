@@ -1,8 +1,10 @@
 package com.fyllo.filemanager.workers
 
 import android.content.Context
+import android.os.Environment
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
+import com.fyllo.filemanager.core.nativeengine.RustStorageEngine
 import java.io.File
 
 class AutoCleanWorker(
@@ -21,10 +23,14 @@ class AutoCleanWorker(
             if (extCacheDir != null) {
                 deleteRecursive(extCacheDir)
             }
-            
-            // Clean specific junk folders or temporary files
-            // For now, cleaning the cache is the standard way to clear junk.
-            
+
+            if (RustStorageEngine.isAvailable) {
+                val scan = RustStorageEngine.deepScan(Environment.getExternalStorageDirectory().absolutePath)
+                if (scan != null && scan.junkItems.isNotEmpty()) {
+                    RustStorageEngine.deletePaths(scan.junkItems.map { it.file.absolutePath })
+                }
+            }
+
             return Result.success()
         } catch (e: Exception) {
             e.printStackTrace()

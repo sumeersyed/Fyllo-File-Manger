@@ -57,10 +57,25 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.automirrored.outlined.Backspace
+import androidx.compose.material.icons.outlined.AutoAwesome
+import com.fyllo.filemanager.ui.theme.LocalLiquidGlassConfig
+import com.fyllo.filemanager.ui.theme.liquidGlassSurface
+import androidx.compose.material.icons.outlined.BlurOn
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.material3.Surface
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import com.fyllo.filemanager.ui.theme.LocalEInkMode
+import com.fyllo.filemanager.ui.theme.LocalLiquidGlassConfig
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -74,6 +89,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.res.stringResource
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.filled.AddPhotoAlternate
+import coil.compose.AsyncImage
 import com.fyllo.filemanager.R
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -91,6 +114,8 @@ fun SettingsScreen(
     var showRecycleBinDialog by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
     var showJunkCleanIntervalDialog by remember { mutableStateOf(false) }
+    var showEmptyZeroCleanerDialog by remember { mutableStateOf(false) }
+    val emptyZeroCleanerState by viewModel.emptyZeroCleanerState.collectAsState()
 
     val context = LocalContext.current
     val appLockManager = remember { com.fyllo.filemanager.core.AppLockManager(context) }
@@ -145,6 +170,17 @@ fun SettingsScreen(
                     subtitle = state.colorTheme,
                     onClick = { showColorThemeDialog = true }
                 )
+                if (state.colorTheme == "Liquid Glass") {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f))
+                    LiquidGlassStudio(
+                        state = state,
+                        onBlurChange = { viewModel.setLiquidGlassBlur(it) },
+                        onOpacityChange = { viewModel.setLiquidGlassOpacity(it) },
+                        onTintChange = { viewModel.setLiquidGlassTint(it) },
+                        onRefractionChange = { viewModel.setLiquidGlassRefraction(it) },
+                        onWallpaperChange = { viewModel.setLiquidGlassWallpaper(it) }
+                    )
+                }
                 HorizontalDivider(color = MaterialTheme.colorScheme.primary.copy(alpha = 0.1f))
                 SettingsSwitchItem(
                     icon = Icons.Outlined.DarkMode,
@@ -200,6 +236,16 @@ fun SettingsScreen(
                     title = "Analyze Storage",
                     subtitle = "View storage usage details",
                     onClick = { onNavigateToManage() }
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.primary.copy(alpha = 0.1f))
+                SettingsItem(
+                    icon = Icons.Outlined.Delete,
+                    title = "Clean Empty Folders & 0 KB Files",
+                    subtitle = "Remove unnecessary empty folders and 0 KB files across storage",
+                    onClick = {
+                        showEmptyZeroCleanerDialog = true
+                        viewModel.scanEmptyFoldersAndZeroKbFiles()
+                    }
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.primary.copy(alpha = 0.1f))
                 SettingsSwitchItem(
@@ -388,7 +434,7 @@ fun SettingsScreen(
     if (showColorThemeDialog) {
         OptionsDialog(
             title = stringResource(R.string.theme),
-            options = listOf("Default", "Purple", "Pink", "Ocean Blue", "Forest Green", "E-ink"),
+            options = listOf("Default", "Liquid Glass", "Purple", "Pink", "Ocean Blue", "Forest Green", "E-ink"),
             selectedOption = state.colorTheme,
             onOptionSelected = { viewModel.setColorTheme(it); showColorThemeDialog = false },
             onDismiss = { showColorThemeDialog = false }
@@ -426,6 +472,181 @@ fun SettingsScreen(
         )
     }
 
+    if (showEmptyZeroCleanerDialog) {
+        var includeEmptyFolders by remember { mutableStateOf(true) }
+        var includeZeroKbFiles by remember { mutableStateOf(true) }
+
+        AlertDialog(
+            onDismissRequest = {
+                if (!emptyZeroCleanerState.isScanning && !emptyZeroCleanerState.isDeleting) {
+                    showEmptyZeroCleanerDialog = false
+                    viewModel.resetEmptyZeroCleaner()
+                }
+            },
+            title = {
+                Text(
+                    "Empty Folders & 0 KB Files",
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    when {
+                        emptyZeroCleanerState.isScanning -> {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.padding(vertical = 12.dp)
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                                Text("Scanning entire device storage...")
+                            }
+                        }
+                        emptyZeroCleanerState.isDeleting -> {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.padding(vertical = 12.dp)
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                                Text("Removing unnecessary items...")
+                            }
+                        }
+                        emptyZeroCleanerState.deleteResult != null -> {
+                            val res = emptyZeroCleanerState.deleteResult!!
+                            Text(
+                                "Cleanup complete!\n• Deleted ${res.deletedEmptyFolders} empty folders\n• Deleted ${res.deletedZeroKbFiles} 0 KB files",
+                                fontSize = 14.sp
+                            )
+                        }
+                        emptyZeroCleanerState.scanResult != null -> {
+                            val scan = emptyZeroCleanerState.scanResult!!
+                            val totalFound = scan.emptyFolders.size + scan.zeroKbFiles.size
+                            if (totalFound == 0) {
+                                Text("No unnecessary empty folders or 0 KB files found in device storage.")
+                            } else {
+                                Text(
+                                    "System and protected folders (.nomedia, Android/data, DCIM, Download, etc.) are safely excluded.",
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { includeEmptyFolders = !includeEmptyFolders },
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    androidx.compose.material3.Checkbox(
+                                        checked = includeEmptyFolders,
+                                        onCheckedChange = { includeEmptyFolders = it }
+                                    )
+                                    Text("Empty folders (${scan.emptyFolders.size})", fontSize = 14.sp)
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { includeZeroKbFiles = !includeZeroKbFiles },
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    androidx.compose.material3.Checkbox(
+                                        checked = includeZeroKbFiles,
+                                        onCheckedChange = { includeZeroKbFiles = it }
+                                    )
+                                    Text("0 KB files (${scan.zeroKbFiles.size})", fontSize = 14.sp)
+                                }
+
+                                val previewItems = buildList {
+                                    if (includeEmptyFolders) addAll(scan.emptyFolders.map { "[Folder] $it" })
+                                    if (includeZeroKbFiles) addAll(scan.zeroKbFiles.map { "[0 KB] $it" })
+                                }
+                                if (previewItems.isNotEmpty()) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(140.dp)
+                                            .verticalScroll(rememberScrollState())
+                                            .background(
+                                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                                                RoundedCornerShape(8.dp)
+                                            )
+                                            .padding(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        previewItems.take(50).forEach { path ->
+                                            Text(
+                                                text = path,
+                                                fontSize = 11.sp,
+                                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)
+                                            )
+                                        }
+                                        if (previewItems.size > 50) {
+                                            Text(
+                                                text = "...and ${previewItems.size - 50} more",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                val scan = emptyZeroCleanerState.scanResult
+                val hasSelection = scan != null && (
+                    (includeEmptyFolders && scan.emptyFolders.isNotEmpty()) ||
+                        (includeZeroKbFiles && scan.zeroKbFiles.isNotEmpty())
+                    )
+                when {
+                    emptyZeroCleanerState.deleteResult != null -> {
+                        Button(onClick = {
+                            showEmptyZeroCleanerDialog = false
+                            viewModel.resetEmptyZeroCleaner()
+                        }) {
+                            Text("Done")
+                        }
+                    }
+                    hasSelection -> {
+                        Button(onClick = {
+                            viewModel.deleteEmptyFoldersAndZeroKbFiles(
+                                includeEmptyFolders = includeEmptyFolders,
+                                includeZeroKbFiles = includeZeroKbFiles
+                            )
+                        }) {
+                            Text("Delete")
+                        }
+                    }
+                    else -> {
+                        TextButton(
+                            enabled = !emptyZeroCleanerState.isScanning && !emptyZeroCleanerState.isDeleting,
+                            onClick = {
+                                showEmptyZeroCleanerDialog = false
+                                viewModel.resetEmptyZeroCleaner()
+                            }
+                        ) {
+                            Text("Close")
+                        }
+                    }
+                }
+            },
+            dismissButton = {
+                if (emptyZeroCleanerState.scanResult != null && !emptyZeroCleanerState.isScanning && !emptyZeroCleanerState.isDeleting) {
+                    TextButton(onClick = {
+                        showEmptyZeroCleanerDialog = false
+                        viewModel.resetEmptyZeroCleaner()
+                    }) {
+                        Text("Cancel")
+                    }
+                }
+            }
+        )
+    }
+
     if (showAboutDialog) {
         AboutDialog(onDismiss = { showAboutDialog = false })
     }
@@ -442,17 +663,24 @@ fun SettingsCardSection(
             .padding(horizontal = 16.dp, vertical = 6.dp)
     ) {
         SettingsCategoryTitle(title)
-        Box(
-            modifier = Modifier
+        val glassConfig = LocalLiquidGlassConfig.current
+        val shape = RoundedCornerShape(20.dp)
+        val boxModifier = if (glassConfig.isEnabled) {
+            Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(20.dp))
+                .liquidGlassSurface(shape = shape)
+        } else {
+            Modifier
+                .fillMaxWidth()
+                .clip(shape)
                 .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.65f))
                 .border(
                     width = 1.5.dp,
                     color = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f),
-                    shape = RoundedCornerShape(20.dp)
+                    shape = shape
                 )
-        ) {
+        }
+        Box(modifier = boxModifier) {
             Column(
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -509,20 +737,30 @@ fun SettingsSwitchItem(
     onCheckedChange: (Boolean) -> Unit,
     subtitle: String? = null
 ) {
+    val liquidGlassConfig = LocalLiquidGlassConfig.current
     ListItem(
         headlineContent = { Text(title, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface) },
         supportingContent = if (subtitle != null) { { Text(subtitle, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) } } else null,
         trailingContent = {
-            Switch(
-                checked = checked,
-                onCheckedChange = onCheckedChange,
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = Color.White,
-                    checkedTrackColor = MaterialTheme.colorScheme.primary,
-                    uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                    uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant
+            if (liquidGlassConfig.isEnabled) {
+                com.fyllo.filemanager.ui.components.LiquidGlassSwitch(
+                    checked = checked,
+                    onCheckedChange = onCheckedChange,
+                    activeColor = MaterialTheme.colorScheme.primary,
+                    inactiveColor = MaterialTheme.colorScheme.surfaceVariant
                 )
-            )
+            } else {
+                Switch(
+                    checked = checked,
+                    onCheckedChange = onCheckedChange,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = MaterialTheme.colorScheme.primary,
+                        uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                        uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant
+                    )
+                )
+            }
         },
         leadingContent = {
             Box(
@@ -796,4 +1034,583 @@ private fun KeypadButton(text: String, onClick: () -> Unit) {
             color = MaterialTheme.colorScheme.onSurface
         )
     }
+}
+
+@Composable
+fun LiquidGlassStudio(
+    state: SettingsState,
+    onBlurChange: (Float) -> Unit,
+    onOpacityChange: (Float) -> Unit,
+    onTintChange: (String) -> Unit,
+    onRefractionChange: (Boolean) -> Unit,
+    onWallpaperChange: (String) -> Unit
+) {
+    val glassColor = Color.White
+    var demoSwitchChecked by remember { mutableStateOf(true) }
+    val context = LocalContext.current
+
+    // Resolve wallpaper image for live preview
+    val previewImageData: Any = remember(state.liquidGlassWallpaper) {
+        when {
+            state.liquidGlassWallpaper.startsWith("asset:") -> {
+                val assetName = state.liquidGlassWallpaper.removePrefix("asset:")
+                android.net.Uri.parse("file:///android_asset/$assetName")
+            }
+            state.liquidGlassWallpaper.startsWith("content://") || state.liquidGlassWallpaper.startsWith("file://") -> {
+                android.net.Uri.parse(state.liquidGlassWallpaper)
+            }
+            state.liquidGlassWallpaper.isNotEmpty() && state.liquidGlassWallpaper.startsWith("/") -> {
+                android.net.Uri.fromFile(java.io.File(state.liquidGlassWallpaper))
+            }
+            else -> {
+                android.net.Uri.parse("file:///android_asset/wallpapers/Duo Wallpapers (12).jpg")
+            }
+        }
+    }
+
+    var showInAppGalleryDialog by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(16.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                Icons.Outlined.AutoAwesome,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp)
+            )
+            Text(
+                text = "Liquid Glass Customization",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        // Live Interactive Liquid Glass Preview Card
+        // Displays the user's real selected background wallpaper underneath with live blur & opacity lens
+        val previewShape = RoundedCornerShape(24.dp)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(140.dp)
+                .clip(previewShape)
+        ) {
+            // Live wallpaper backdrop
+            AsyncImage(
+                model = coil.request.ImageRequest.Builder(context)
+                    .data(previewImageData)
+                    .crossfade(true)
+                    .build(),
+                contentDescription = "Live Wallpaper Preview",
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .blur(state.liquidGlassBlur.dp)
+            )
+
+            // Ambient dark contrast shield
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.35f))
+            )
+
+            // Floating Liquid Glass Lens Card on top of backdrop
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .liquidGlassSurface(shape = previewShape, borderWidth = 1.4.dp)
+                    .padding(16.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(46.dp)
+                                .clip(CircleShape)
+                                .background(glassColor.copy(alpha = 0.35f))
+                                .border(1.2.dp, Color.White.copy(alpha = 0.8f), CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.BlurOn,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
+
+                        Column {
+                            Text(
+                                text = if (state.liquidGlassBlur == 0f) "Crystal Clear Glass" else "Frosted Liquid Glass",
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp
+                            )
+                            Text(
+                                text = "Blur: ${state.liquidGlassBlur.toInt()} dp • Opacity: ${(state.liquidGlassOpacity * 100).toInt()}%",
+                                color = Color.White.copy(alpha = 0.90f),
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+
+                    // Interactive Liquid Glass Switch Demo in preview
+                    com.fyllo.filemanager.ui.components.LiquidGlassSwitch(
+                        checked = demoSwitchChecked,
+                        onCheckedChange = { demoSwitchChecked = it },
+                        activeColor = Color(0xFFE65100),
+                        inactiveColor = Color(0xFF2E7D32)
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(18.dp))
+
+        // Blur Slider (0 dp to 50 dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column {
+                Text(
+                    text = "Blur Intensity",
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = if (state.liquidGlassBlur == 0f) "0 dp • Clear Glass" else "${state.liquidGlassBlur.toInt()} dp • Blur Glass",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+            ) {
+                Text(
+                    text = "${state.liquidGlassBlur.toInt()} dp",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+            }
+        }
+        Slider(
+            value = state.liquidGlassBlur,
+            onValueChange = onBlurChange,
+            valueRange = 0f..50f,
+            colors = SliderDefaults.colors(
+                thumbColor = MaterialTheme.colorScheme.primary,
+                activeTrackColor = MaterialTheme.colorScheme.primary,
+                inactiveTrackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)
+            )
+        )
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // Opacity Slider (0% to 100%)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column {
+                Text(
+                    text = "Glass Opacity",
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = if (state.liquidGlassOpacity <= 0.05f) "0% • Completely Transparent" else "${(state.liquidGlassOpacity * 100).toInt()}% • Opacity",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+            ) {
+                Text(
+                    text = "${(state.liquidGlassOpacity * 100).toInt()}%",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+            }
+        }
+        Slider(
+            value = state.liquidGlassOpacity,
+            onValueChange = onOpacityChange,
+            valueRange = 0f..1f,
+            colors = SliderDefaults.colors(
+                thumbColor = MaterialTheme.colorScheme.primary,
+                activeTrackColor = MaterialTheme.colorScheme.primary,
+                inactiveTrackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)
+            )
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // Specular Rim Highlight with LiquidGlassSwitch (Screenshot 2)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Specular Rim Highlights",
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "High-definition 3D convex glass border reflection",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            com.fyllo.filemanager.ui.components.LiquidGlassSwitch(
+                checked = state.liquidGlassRefraction,
+                onCheckedChange = onRefractionChange,
+                activeColor = Color(0xFF2E7D32),
+                inactiveColor = Color(0xFF334155)
+            )
+        }
+
+        // ── Wallpaper Picker ─────────────────────────────────────────────
+        Spacer(Modifier.height(14.dp))
+        Text(
+            text = "Background Wallpaper",
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
+        )
+
+        val bundledWallpapers = remember {
+            try {
+                context.assets.list("wallpapers")?.toList() ?: emptyList()
+            } catch (_: Exception) { emptyList() }
+        }
+        val customPickerLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.OpenDocument()
+        ) { uri ->
+            if (uri != null) {
+                try {
+                    context.contentResolver.takePersistableUriPermission(
+                        uri,
+                        android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                } catch (_: Exception) { }
+                onWallpaperChange(uri.toString())
+            }
+        }
+
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            // "None" (default dark) option
+            item {
+                val isSelected = state.liquidGlassWallpaper.isEmpty()
+                Box(
+                    modifier = Modifier
+                        .size(72.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xFF0D1117))
+                        .border(
+                            if (isSelected) 2.dp else 0.dp,
+                            if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                            RoundedCornerShape(12.dp)
+                        )
+                        .clickable { onWallpaperChange("") },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("Default", color = Color.White, fontSize = 11.sp, textAlign = TextAlign.Center)
+                }
+            }
+            // Bundled wallpapers
+            items(bundledWallpapers) { name ->
+                val assetPath = "wallpapers/$name"
+                val isSelected = state.liquidGlassWallpaper == "asset:$assetPath"
+                AsyncImage(
+                    model = coil.request.ImageRequest.Builder(context)
+                        .data(android.net.Uri.parse("file:///android_asset/$assetPath"))
+                        .crossfade(true).build(),
+                    contentDescription = name,
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    modifier = Modifier
+                        .size(72.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .border(
+                            if (isSelected) 2.dp else 0.dp,
+                            if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                            RoundedCornerShape(12.dp)
+                        )
+                        .clickable { onWallpaperChange("asset:$assetPath") }
+                )
+            }
+            // Custom image picker (opens in-app gallery or system picker)
+            item {
+                Box(
+                    modifier = Modifier
+                        .size(72.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .border(
+                            1.dp,
+                            Color.White.copy(alpha = 0.3f),
+                            RoundedCornerShape(12.dp)
+                        )
+                        .clickable { showInAppGalleryDialog = true },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(Icons.Default.AddPhotoAlternate, contentDescription = "Custom", tint = Color.White, modifier = Modifier.size(24.dp))
+                        Text("Custom", color = Color.White, fontSize = 9.sp)
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+    }
+
+    // In-app Image Picker Dialog for selecting wallpapers directly from device gallery
+    if (showInAppGalleryDialog) {
+        InAppImagePickerDialog(
+            onDismiss = { showInAppGalleryDialog = false },
+            onImageSelected = { selectedUri ->
+                onWallpaperChange(selectedUri)
+                showInAppGalleryDialog = false
+            }
+        )
+    }
+}
+
+/**
+ * In-app Image Picker Dialog that organizes images folder-wise (e.g. All Photos, Camera, Screenshots, Downloads, Wallpapers)
+ * so users can easily select their custom wallpaper from their favorite albums.
+ */
+@Composable
+private fun InAppImagePickerDialog(
+    onDismiss: () -> Unit,
+    onImageSelected: (String) -> Unit
+) {
+    val context = LocalContext.current
+    var folderMap by remember { mutableStateOf<Map<String, List<android.net.Uri>>>(emptyMap()) }
+    var selectedFolder by remember { mutableStateOf("All Photos") }
+    var isLoading by remember { mutableStateOf(true) }
+
+    val systemPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            try {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            } catch (_: Exception) { }
+            onImageSelected(uri.toString())
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val folders = mutableMapOf<String, MutableList<android.net.Uri>>()
+            val allList = mutableListOf<android.net.Uri>()
+            try {
+                val projection = arrayOf(
+                    android.provider.MediaStore.Images.Media._ID,
+                    android.provider.MediaStore.Images.Media.BUCKET_DISPLAY_NAME
+                )
+                val sortOrder = "${android.provider.MediaStore.Images.Media.DATE_ADDED} DESC"
+                context.contentResolver.query(
+                    android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                    projection,
+                    null,
+                    null,
+                    sortOrder
+                )?.use { cursor ->
+                    val idCol = cursor.getColumnIndexOrThrow(android.provider.MediaStore.Images.Media._ID)
+                    val bucketCol = cursor.getColumnIndex(android.provider.MediaStore.Images.Media.BUCKET_DISPLAY_NAME)
+                    var count = 0
+                    while (cursor.moveToNext() && count < 300) {
+                        val id = cursor.getLong(idCol)
+                        val bucketName = if (bucketCol != -1) cursor.getString(bucketCol) ?: "Other" else "Other"
+                        val uri = android.content.ContentUris.withAppendedId(
+                            android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                            id
+                        )
+                        allList.add(uri)
+                        folders.getOrPut(bucketName) { mutableListOf() }.add(uri)
+                        count++
+                    }
+                }
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+            val resultMap = mutableMapOf<String, List<android.net.Uri>>()
+            resultMap["All Photos"] = allList
+            folders.forEach { (name, list) ->
+                resultMap[name] = list
+            }
+            folderMap = resultMap
+            isLoading = false
+        }
+    }
+
+    val currentImages = folderMap[selectedFolder] ?: emptyList()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text(
+                        text = "Choose Wallpaper",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 18.sp,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = if (isLoading) "Loading albums..." else "${folderMap.size - 1} folders • ${currentImages.size} photos",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                    modifier = Modifier.clickable { systemPickerLauncher.launch(arrayOf("image/*")) }
+                ) {
+                    Text(
+                        text = "Files",
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
+            }
+        },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                if (isLoading) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(240.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(36.dp),
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                } else if (folderMap.isEmpty() || currentImages.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(200.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "No images found.\nTap 'Files' to browse device storage.",
+                            textAlign = TextAlign.Center,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else {
+                    // Folder / Album Selection Chips
+                    LazyRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(folderMap.keys.toList()) { folderName ->
+                            val isSelected = folderName == selectedFolder
+                            val count = folderMap[folderName]?.size ?: 0
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                                border = if (isSelected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.15f)),
+                                modifier = Modifier.clickable { selectedFolder = folderName }
+                            ) {
+                                Text(
+                                    text = "$folderName ($count)",
+                                    color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    // Photos Grid with neat rounded cards and specular borders
+                    androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
+                        columns = androidx.compose.foundation.lazy.grid.GridCells.Fixed(3),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(300.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(currentImages.size) { index ->
+                            val uri = currentImages[index]
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
+                                modifier = Modifier
+                                    .size(86.dp)
+                                    .clickable { onImageSelected(uri.toString()) }
+                            ) {
+                                AsyncImage(
+                                    model = coil.request.ImageRequest.Builder(context)
+                                        .data(uri)
+                                        .crossfade(true)
+                                        .build(),
+                                    contentDescription = null,
+                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    )
 }

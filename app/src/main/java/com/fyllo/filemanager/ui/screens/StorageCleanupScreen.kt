@@ -29,6 +29,9 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Folder
+import com.fyllo.filemanager.core.nativeengine.RustStorageEngine
+import com.fyllo.filemanager.ui.components.ImageFolderIcon
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Movie
@@ -40,6 +43,8 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -56,6 +61,9 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -88,18 +96,27 @@ fun StorageCleanupScreen(
     val largeFiles by viewModel.largeFiles.collectAsState()
     val oldFiles by viewModel.oldFiles.collectAsState()
     val duplicateFiles by viewModel.duplicateFiles.collectAsState()
+    val duplicateGroups by viewModel.duplicateGroups.collectAsState()
     val junkFiles by viewModel.junkFiles.collectAsState()
+    val scanSummary by viewModel.scanSummary.collectAsState()
+    val minLargeMb by viewModel.minLargeMb.collectAsState()
+    val oldDays by viewModel.oldDays.collectAsState()
+    var duplicateFilter by remember { mutableStateOf("All") } // "All", "Files", "Folders"
 
     val isEInk = LocalEInkMode.current
 
     val currentFiles = when (currentTab) {
         CleanupTab.LARGE -> largeFiles
         CleanupTab.OLD -> oldFiles
-        CleanupTab.DUPLICATE -> duplicateFiles
+        CleanupTab.DUPLICATE -> duplicateGroups.flatMap { it.items }
         CleanupTab.JUNK -> emptyList()
     }
 
-    val selectedBytes = currentFiles.filter { selectedUris.contains(it.uri) }.sumOf { it.sizeBytes }
+    val selectedBytes = if (currentTab == CleanupTab.JUNK) {
+        junkFiles.filter { selectedUris.contains(android.net.Uri.fromFile(it.file)) }.sumOf { it.exactSizeBytes }
+    } else {
+        currentFiles.filter { selectedUris.contains(it.uri) }.sumOf { it.sizeBytes }
+    }
     val formattedSelectedBytes = Formatter.formatFileSize(context, selectedBytes)
 
     Scaffold(
@@ -139,7 +156,7 @@ fun StorageCleanupScreen(
                         .background(MaterialTheme.colorScheme.background)
                         .padding(16.dp)
                 ) {
-                    if (currentTab == CleanupTab.JUNK) {
+                    if (currentTab == CleanupTab.JUNK && selectedUris.isEmpty()) {
                         Button(
                             onClick = { viewModel.cleanJunk() },
                             modifier = Modifier
@@ -152,8 +169,10 @@ fun StorageCleanupScreen(
                         ) {
                             Icon(Icons.Outlined.CleaningServices, contentDescription = null, tint = Color.White)
                             Spacer(modifier = Modifier.width(8.dp))
+                            val totalJunkBytes = remember(junkFiles) { junkFiles.sumOf { it.exactSizeBytes } }
+                            val formattedJunkSize = Formatter.formatFileSize(context, totalJunkBytes)
                             Text(
-                                "Clean ${junkFiles.size} junk items",
+                                "Clean ${junkFiles.size} junk items ($formattedJunkSize)",
                                 color = Color.White,
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.Bold
@@ -253,12 +272,19 @@ fun StorageCleanupScreen(
                         contentPadding = PaddingValues(16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(junkFiles) { file ->
+                        items(junkFiles) { item ->
+                            val itemUri = remember(item.file.absolutePath) { android.net.Uri.fromFile(item.file) }
+                            val isJunkSelected = selectedUris.contains(itemUri)
+                            val exactJunkSize = remember(item.exactSizeBytes) { RustStorageEngine.formatExactSize(item.exactSizeBytes) }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(12.dp))
-                                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.7f))
+                                    .background(
+                                        if (isJunkSelected) Color(0xFF3366FF).copy(alpha = 0.08f)
+                                        else MaterialTheme.colorScheme.surface.copy(alpha = 0.7f)
+                                    )
+                                    .clickable { viewModel.toggleSelection(itemUri) }
                                     .padding(14.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -274,7 +300,7 @@ fun StorageCleanupScreen(
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = file.name,
+                                        text = item.name,
                                         color = MaterialTheme.colorScheme.onBackground,
                                         fontSize = 14.sp,
                                         fontWeight = FontWeight.SemiBold,
@@ -282,13 +308,19 @@ fun StorageCleanupScreen(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = file.parent ?: "",
-                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                                        text = "${item.category} • $exactJunkSize",
+                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
                                         fontSize = 12.sp,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Checkbox(
+                                    checked = isJunkSelected,
+                                    onCheckedChange = { viewModel.toggleSelection(itemUri) },
+                                    colors = CheckboxDefaults.colors(checkedColor = Color(0xFF3366FF))
+                                )
                             }
                         }
                     }
@@ -307,24 +339,249 @@ fun StorageCleanupScreen(
                 val headerTitle = when (currentTab) {
                     CleanupTab.LARGE -> "Large files"
                     CleanupTab.OLD -> "Old files (6+ months)"
-                    CleanupTab.DUPLICATE -> "Duplicate files"
+                    CleanupTab.DUPLICATE -> "Exact duplicates (${duplicateGroups.size} groups)"
                     CleanupTab.JUNK -> ""
                 }
-                Text(
-                    text = headerTitle,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold
-                )
-
-                TextButton(onClick = { viewModel.selectAll() }) {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (selectedUris.size == currentFiles.size && currentFiles.isNotEmpty()) "Deselect all" else "Select all",
-                        color = Color(0xFF3366FF),
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 14.sp
+                        text = headerTitle,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold
                     )
+                    if (!scanSummary.isNullOrBlank()) {
+                        Text(
+                            text = scanSummary!!,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                            fontSize = 11.sp
+                        )
+                    }
                 }
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (currentTab == CleanupTab.DUPLICATE && duplicateGroups.isNotEmpty()) {
+                        TextButton(onClick = { viewModel.selectDuplicatesKeepOne() }) {
+                            Text(
+                                text = "Keep 1 each",
+                                color = Color(0xFF3366FF),
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp
+                            )
+                        }
+                    }
+                    TextButton(onClick = { viewModel.selectAll() }) {
+                        Text(
+                            text = if (selectedUris.size == currentFiles.size && currentFiles.isNotEmpty()) "Deselect all" else "Select all",
+                            color = Color(0xFF3366FF),
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 14.sp
+                        )
+                    }
+                }
+            }
+
+            if (currentTab == CleanupTab.LARGE) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(10L, 50L, 100L).forEach { mb ->
+                        FilterChip(
+                            selected = minLargeMb == mb,
+                            onClick = { viewModel.setMinLargeMb(mb) },
+                            label = { Text("${mb} MB+", fontSize = 12.sp) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = Color(0xFF3366FF).copy(alpha = 0.15f),
+                                selectedLabelColor = Color(0xFF3366FF)
+                            )
+                        )
+                    }
+                }
+            } else if (currentTab == CleanupTab.OLD) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(30L to "30d+", 90L to "90d+", 180L to "180d+", 365L to "1y+").forEach { (days, label) ->
+                        FilterChip(
+                            selected = oldDays == days,
+                            onClick = { viewModel.setOldDays(days) },
+                            label = { Text(label, fontSize = 12.sp) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = Color(0xFF3366FF).copy(alpha = 0.15f),
+                                selectedLabelColor = Color(0xFF3366FF)
+                            )
+                        )
+                    }
+                }
+            }
+
+            if (currentTab == CleanupTab.DUPLICATE) {
+                val filteredGroups = when (duplicateFilter) {
+                    "Files" -> duplicateGroups.filter { !it.isFolder }
+                    "Folders" -> duplicateGroups.filter { it.isFolder }
+                    else -> duplicateGroups
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf("All", "Files", "Folders").forEach { filterOption ->
+                        val count = when (filterOption) {
+                            "Files" -> duplicateGroups.count { !it.isFolder }
+                            "Folders" -> duplicateGroups.count { it.isFolder }
+                            else -> duplicateGroups.size
+                        }
+                        FilterChip(
+                            selected = duplicateFilter == filterOption,
+                            onClick = { duplicateFilter = filterOption },
+                            label = { Text("$filterOption ($count)", fontSize = 12.sp) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = Color(0xFF3366FF).copy(alpha = 0.14f),
+                                selectedLabelColor = Color(0xFF3366FF)
+                            )
+                        )
+                    }
+                }
+
+                if (filteredGroups.isEmpty()) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(
+                            "No exact duplicate files or folders found",
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(filteredGroups, key = { it.id }) { group ->
+                            val formattedGroupSize = Formatter.formatFileSize(context, group.sizeBytes)
+                            val wastedBytes = group.sizeBytes * (group.items.size - 1).coerceAtLeast(0)
+                            val formattedWasted = Formatter.formatFileSize(context, wastedBytes)
+
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.7f))
+                                    .border(
+                                        1.dp,
+                                        MaterialTheme.colorScheme.outline.copy(alpha = 0.14f),
+                                        RoundedCornerShape(14.dp)
+                                    )
+                                    .padding(12.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (group.isFolder) {
+                                        ImageFolderIcon(
+                                            size = 34.dp,
+                                            folderPath = group.items.firstOrNull()?.path ?: "",
+                                            tint = Color(0xFFE65100)
+                                        )
+                                    } else {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(34.dp)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(Color(0xFFE8EFFF)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Description,
+                                                contentDescription = null,
+                                                tint = Color(0xFF3366FF),
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = group.name,
+                                            color = MaterialTheme.colorScheme.onBackground,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        val subtitle = if (group.isFolder) {
+                                            "${group.items.size} identical folders · $formattedGroupSize each (${group.itemCount} files) · $formattedWasted extra"
+                                        } else {
+                                            "${group.items.size} identical files · $formattedGroupSize each · $formattedWasted extra"
+                                        }
+                                        Text(
+                                            text = subtitle,
+                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+                                            fontSize = 11.5.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.height(8.dp))
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.10f))
+                                Spacer(modifier = Modifier.height(4.dp))
+
+                                group.items.forEach { item ->
+                                    val isSelected = selectedUris.contains(item.uri)
+                                    val parentPath = item.path?.let { java.io.File(it).parent } ?: ""
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(
+                                                if (isSelected) Color(0xFF3366FF).copy(alpha = 0.08f) else Color.Transparent
+                                            )
+                                            .clickable { viewModel.toggleSelection(item.uri) }
+                                            .padding(horizontal = 6.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = item.name,
+                                                color = MaterialTheme.colorScheme.onBackground,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "${Formatter.formatFileSize(context, item.sizeBytes)} • $parentPath",
+                                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                                                fontSize = 11.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Checkbox(
+                                            checked = isSelected,
+                                            onCheckedChange = { viewModel.toggleSelection(item.uri) },
+                                            colors = CheckboxDefaults.colors(
+                                                checkedColor = Color(0xFF3366FF),
+                                                uncheckedColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f)
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                return@Scaffold
             }
 
             if (currentFiles.isEmpty()) {
@@ -436,10 +693,15 @@ fun StorageCleanupScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Spacer(modifier = Modifier.height(2.dp))
+                                val exactSizeStr = remember(file.sizeBytes) { RustStorageEngine.formatExactSize(file.sizeBytes) }
+                                val parentPath = file.path?.let { java.io.File(it).parent } ?: ""
+                                val detailLine = if (parentPath.isNotEmpty()) "$exactSizeStr • $parentPath" else exactSizeStr
                                 Text(
-                                    text = formattedSize,
+                                    text = detailLine,
                                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
                                     fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                     fontWeight = FontWeight.Medium
                                 )
                             }

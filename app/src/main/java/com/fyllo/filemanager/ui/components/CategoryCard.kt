@@ -28,6 +28,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fyllo.filemanager.ui.theme.LocalEInkMode
+import com.fyllo.filemanager.ui.theme.LocalLiquidGlassConfig
+import com.fyllo.filemanager.ui.theme.liquidGlassSurface
 
 @Composable
 fun CategoryCard(
@@ -40,17 +42,19 @@ fun CategoryCard(
     modifier: Modifier = Modifier
 ) {
     val isEInk = LocalEInkMode.current
+    val glassConfig = LocalLiquidGlassConfig.current
+    val isLiquidGlass = glassConfig.isEnabled
     val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val shape = RoundedCornerShape(20.dp)
 
-    // In dark theme, use dark glass containers with subtle accent tint so text pops.
-    // In light theme, use soft pastel gradients.
-    val backgroundModifier = if (isEInk) {
-        Modifier
+    // In Liquid Glass theme, use authentic pure frosted glass matching Screenshot 3
+    val backgroundModifier = when {
+        isEInk -> Modifier
             .background(Color.Transparent, shape)
             .border(1.5.dp, MaterialTheme.colorScheme.outline, shape)
-    } else if (isDarkTheme) {
-        Modifier
+        isLiquidGlass -> Modifier
+            .liquidGlassSurface(shape = shape)
+        isDarkTheme -> Modifier
             .background(
                 brush = Brush.verticalGradient(
                     listOf(
@@ -61,8 +65,7 @@ fun CategoryCard(
                 shape = shape
             )
             .border(1.dp, accentColor.copy(alpha = 0.35f), shape)
-    } else {
-        Modifier
+        else -> Modifier
             .background(
                 brush = Brush.verticalGradient(containerGradient),
                 shape = shape
@@ -90,44 +93,56 @@ fun CategoryCard(
                     .size(42.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(
-                        if (isEInk) MaterialTheme.colorScheme.surface
-                        else if (isDarkTheme) accentColor.copy(alpha = 0.28f)
-                        else accentColor.copy(alpha = 0.18f)
+                        when {
+                            isEInk -> MaterialTheme.colorScheme.surface
+                            isLiquidGlass -> Color.White.copy(alpha = 0.14f)
+                            isDarkTheme -> accentColor.copy(alpha = 0.28f)
+                            else -> accentColor.copy(alpha = 0.18f)
+                        }
                     ),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = icon,
-                    contentDescription = title,
-                    tint = if (isEInk) MaterialTheme.colorScheme.onBackground else accentColor,
-                    modifier = Modifier.size(24.dp)
+                    contentDescription = null,
+                    tint = when {
+                        isEInk -> MaterialTheme.colorScheme.onSurface
+                        isLiquidGlass -> Color.White
+                        isDarkTheme -> accentColor
+                        else -> accentColor
+                    },
+                    modifier = Modifier.size(22.dp)
                 )
             }
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Title - High contrast according to active theme
             Text(
                 text = title,
-                color = MaterialTheme.colorScheme.onBackground,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
+                color = when {
+                    isEInk -> MaterialTheme.colorScheme.onSurface
+                    isLiquidGlass -> Color.White
+                    else -> MaterialTheme.colorScheme.onSurface
+                },
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
 
             Spacer(modifier = Modifier.height(2.dp))
 
-            // Count
             Text(
                 text = itemCountText,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
                 fontSize = 11.sp,
-                fontWeight = FontWeight.Normal,
+                color = when {
+                    isEInk -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
+                    isLiquidGlass -> Color.White.copy(alpha = 0.65f)
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                },
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         }
     }
 }
-

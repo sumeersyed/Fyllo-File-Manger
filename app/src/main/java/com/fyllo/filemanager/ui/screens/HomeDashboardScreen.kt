@@ -105,6 +105,7 @@ fun HomeDashboardScreen(
     onNavigateToSettings: () -> Unit,
     onNavigateToSearch: () -> Unit,
     onNavigateToSafeFolder: () -> Unit = {},
+    onFileClick: ((FileItem) -> Unit)? = null,
     isDarkTheme: Boolean = true,
     onToggleDarkMode: ((Boolean) -> Unit)? = null
 ) {
@@ -119,18 +120,38 @@ fun HomeDashboardScreen(
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
+            val glassConfig = com.fyllo.filemanager.ui.theme.LocalLiquidGlassConfig.current
+            val drawerColor = if (glassConfig.isEnabled) {
+                if (isDarkTheme) Color(0xFF0F172A).copy(alpha = glassConfig.opacity)
+                else Color(0xFFFFFFFF).copy(alpha = glassConfig.opacity)
+            } else {
+                MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
+            }
+            val drawerBorderBrush = if (glassConfig.isEnabled && glassConfig.hasRefraction) {
+                androidx.compose.ui.graphics.Brush.linearGradient(
+                    listOf(
+                        Color.White.copy(alpha = 0.75f),
+                        glassConfig.tintColor.copy(alpha = 0.60f),
+                        Color(0xFF00E5FF).copy(alpha = 0.40f),
+                        Color.White.copy(alpha = 0.70f)
+                    )
+                )
+            } else {
+                androidx.compose.ui.graphics.Brush.verticalGradient(
+                    listOf(
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.1f)
+                    )
+                )
+            }
+
             ModalDrawerSheet(
-                drawerContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                drawerContainerColor = drawerColor,
                 modifier = Modifier
                     .width(300.dp)
                     .border(
-                        width = 1.dp,
-                        brush = androidx.compose.ui.graphics.Brush.verticalGradient(
-                            listOf(
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
-                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.1f)
-                            )
-                        ),
+                        width = if (glassConfig.isEnabled) 1.5.dp else 1.dp,
+                        brush = drawerBorderBrush,
                         shape = RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp)
                     )
             ) {
@@ -599,11 +620,15 @@ fun HomeDashboardScreen(
                                 RecentFileCard(
                                     file = file,
                                     onClick = {
-                                        val ext = file.extension.lowercase()
-                                        if (file.mimeType?.startsWith("image/") == true || file.mimeType?.startsWith("video/") == true) {
-                                            onNavigateToMedia("recent")
+                                        if (onFileClick != null) {
+                                            onFileClick(file)
                                         } else {
-                                            onNavigateToFiles(file.path)
+                                            val ext = file.extension.lowercase()
+                                            if (file.mimeType?.startsWith("image/") == true || file.mimeType?.startsWith("video/") == true) {
+                                                onNavigateToMedia("recent")
+                                            } else {
+                                                onNavigateToFiles(file.path)
+                                            }
                                         }
                                     }
                                 )
@@ -614,7 +639,7 @@ fun HomeDashboardScreen(
                     }
                 }
 
-                // ─── 5. FLOATING BOTTOM DOCK & FAB ──────────────────────────
+                // ─── 5. FLOATING BOTTOM DOCK ──────────────────────────
                 FloatingBottomDock(
                     selectedTab = DashboardNavTab.HOME,
                     onTabSelected = { tab ->
@@ -625,7 +650,6 @@ fun HomeDashboardScreen(
                             DashboardNavTab.APPS -> onNavigateToApps(false)
                         }
                     },
-                    onFabClick = { onNavigateToFiles(null) },
                     modifier = Modifier.align(Alignment.BottomCenter)
                 )
             }

@@ -28,6 +28,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fyllo.filemanager.ui.theme.LocalEInkMode
+import com.fyllo.filemanager.ui.theme.LocalLiquidGlassConfig
+import com.fyllo.filemanager.ui.theme.liquidGlassSurface
 
 @Composable
 fun DashboardShortcutRow(
@@ -42,6 +44,7 @@ fun DashboardShortcutRow(
     onClick: () -> Unit
 ) {
     val isEInk = LocalEInkMode.current
+    val glassConfig = LocalLiquidGlassConfig.current
 
     val shape = when {
         isSingle -> RoundedCornerShape(20.dp)
@@ -57,6 +60,12 @@ fun DashboardShortcutRow(
             .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f), shape)
             .clickable(onClick = onClick)
             .background(Color.Transparent)
+            .padding(horizontal = 16.dp, vertical = 14.dp)
+    } else if (glassConfig.isEnabled) {
+        Modifier
+            .fillMaxWidth()
+            .liquidGlassSurface(shape = shape)
+            .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 14.dp)
     } else {
         Modifier

@@ -115,8 +115,16 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.Spring
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material.icons.outlined.Info
+import com.fyllo.filemanager.ui.components.FileFilterState
+import com.fyllo.filemanager.ui.components.FilterFilesBottomSheet
+import com.fyllo.filemanager.ui.components.FolderInfoBottomSheet
 import com.fyllo.filemanager.ui.components.FloatingBottomDock
 import com.fyllo.filemanager.ui.components.DashboardNavTab
+import com.fyllo.filemanager.ui.components.ImageFolder
+import com.fyllo.filemanager.ui.components.ImageFolderIcon
+import com.fyllo.filemanager.ui.components.applyFileFilters
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -167,6 +175,9 @@ fun FilesScreen(
     var showRenameDialog by remember { mutableStateOf(false) }
     var renameValue by remember { mutableStateOf("") }
     var showDetailsDialog by remember { mutableStateOf<FileItem?>(null) }
+    var showFilterSheet by remember { mutableStateOf(false) }
+    var filterState by remember { mutableStateOf(FileFilterState()) }
+    val displayedFiles = remember(files, filterState) { applyFileFilters(files, filterState) }
 
     val context = LocalContext.current
     val rootPath = android.os.Environment.getExternalStorageDirectory().absolutePath
@@ -373,11 +384,50 @@ fun FilesScreen(
         )
     }
 
-    showDetailsDialog?.let { file ->
-        com.fyllo.filemanager.ui.components.DetailsDialog(
-            file = file,
-            onDismiss = { showDetailsDialog = null }
+    if (showFilterSheet) {
+        FilterFilesBottomSheet(
+            currentFilter = filterState,
+            onApply = { filterState = it },
+            onDismiss = { showFilterSheet = false }
         )
+    }
+
+    showDetailsDialog?.let { file ->
+        if (file.isFolder) {
+            FolderInfoBottomSheet(
+                folder = file,
+                onDismiss = { showDetailsDialog = null },
+                onShareClick = {
+                    val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                        type = "*/*"
+                        putExtra(android.content.Intent.EXTRA_STREAM, file.uri)
+                        addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    context.startActivity(android.content.Intent.createChooser(shareIntent, "Share ${file.name}"))
+                },
+                onRenameClick = {
+                    selectedFileForOptions = file
+                    renameValue = file.name
+                    showRenameDialog = true
+                },
+                onLockClick = {
+                    onMoveClick(file, android.net.Uri.parse("file://${context.filesDir}/SafeFolder"))
+                },
+                onHideClick = {
+                    val newName = if (file.name.startsWith(".")) file.name.removePrefix(".") else ".${file.name}"
+                    onRenameClick(file, newName)
+                },
+                onDeleteClick = {
+                    selectedFileForOptions = file
+                    showDeleteDialog = true
+                }
+            )
+        } else {
+            com.fyllo.filemanager.ui.components.DetailsDialog(
+                file = file,
+                onDismiss = { showDetailsDialog = null }
+            )
+        }
     }
 
     if (showDeleteDialog && selectedFileForOptions != null) {
@@ -413,6 +463,13 @@ fun FilesScreen(
                     }
                 },
                 actions = {
+                    IconButton(onClick = { showFilterSheet = true }) {
+                        Icon(
+                            imageVector = Icons.Default.FilterList,
+                            contentDescription = "Filter files",
+                            tint = if (filterState.isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground
+                        )
+                    }
                     IconButton(onClick = onNavigateToSearch) {
                         Icon(Icons.Default.Search, contentDescription = "Search", tint = MaterialTheme.colorScheme.onBackground)
                     }
@@ -428,7 +485,7 @@ fun FilesScreen(
                             text = { Text("Select All") },
                             onClick = {
                                 isSelectionMode = true
-                                selectedFiles = files.map { it.uri }.toSet()
+                                selectedFiles = displayedFiles.map { it.uri }.toSet()
                                 showMoreMenu = false
                             }
                         )
@@ -828,7 +885,7 @@ fun FilesScreen(
                 }
 
                 if (!isLoading) {
-                    if (files.isEmpty()) {
+                    if (displayedFiles.isEmpty()) {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Icon(
@@ -838,7 +895,10 @@ fun FilesScreen(
                                     modifier = Modifier.size(56.dp)
                                 )
                                 Spacer(modifier = Modifier.height(8.dp))
-                                Text("Folder is empty", color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f))
+                                Text(
+                                    if (filterState.isActive) "No matching files" else "Folder is empty",
+                                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f)
+                                )
                             }
                         }
                     } else {
@@ -850,7 +910,7 @@ fun FilesScreen(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 verticalItemSpacing = 12.dp
                             ) {
-                                staggeredItems(files, key = { it.id }) { file ->
+                                staggeredItems(displayedFiles, key = { it.id }) { file ->
                                     FileGridItem(
                                         file = file,
                                         isSelectionMode = isSelectionMode,
@@ -873,7 +933,8 @@ fun FilesScreen(
                                                 onFileClick(file)
                                             }
                                         },
-                                        onOptionsClick = { selectedFileForOptions = file }
+                                        onOptionsClick = { selectedFileForOptions = file },
+                                        onInfoClick = if (file.isFolder) { { showDetailsDialog = file } } else null
                                     )
                                 }
                             }
@@ -882,7 +943,7 @@ fun FilesScreen(
                                 modifier = Modifier.fillMaxSize().animateContentSize(spring(stiffness = Spring.StiffnessLow)),
                                 contentPadding = PaddingValues(bottom = 96.dp)
                             ) {
-                                items(files, key = { it.id }) { file ->
+                                items(displayedFiles, key = { it.id }) { file ->
                                     FileListItem(
                                         file = file,
                                         isSelectionMode = isSelectionMode,
@@ -905,7 +966,8 @@ fun FilesScreen(
                                                 onFileClick(file)
                                             }
                                         },
-                                        onOptionsClick = { selectedFileForOptions = file }
+                                        onOptionsClick = { selectedFileForOptions = file },
+                                        onInfoClick = if (file.isFolder) { { showDetailsDialog = file } } else null
                                     )
                                 }
                             }
@@ -914,8 +976,23 @@ fun FilesScreen(
                 }
             }
 
-            // ─── 5. Floating Bottom Dock Navigation & FAB ────────────────────────────
+            // ─── 5. Floating Bottom Dock Navigation ────────────────────────────
             if (!isSelectionMode && clipboardState == null) {
+                // Detached FAB (+ icon) floating above the dock — Files screen only
+                FloatingActionButton(
+                    onClick = { showNewFolderDialog = true },
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 20.dp, bottom = 88.dp)
+                        .size(52.dp),
+                    shape = androidx.compose.foundation.shape.CircleShape,
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = Color.White,
+                    elevation = androidx.compose.material3.FloatingActionButtonDefaults.elevation(defaultElevation = 8.dp)
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = "Create folder", modifier = Modifier.size(24.dp))
+                }
+
                 FloatingBottomDock(
                     selectedTab = DashboardNavTab.FILES,
                     onTabSelected = { tab ->
@@ -926,7 +1003,6 @@ fun FilesScreen(
                             DashboardNavTab.APPS -> onNavigateToApps()
                         }
                     },
-                    onFabClick = { showNewFolderDialog = true },
                     modifier = Modifier.align(Alignment.BottomCenter)
                 )
             }
@@ -941,7 +1017,8 @@ fun FileListItem(
     isSelected: Boolean = false,
     onHold2s: () -> Unit,
     onClick: () -> Unit,
-    onOptionsClick: () -> Unit
+    onOptionsClick: () -> Unit,
+    onInfoClick: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     var isPressed by remember { mutableStateOf(false) }
@@ -957,12 +1034,8 @@ fun FileListItem(
     
     val details = if (file.isFolder) {
         val count = file.itemCount ?: 0
-        if (file.sizeBytes > 0) {
-            val formattedSize = Formatter.formatFileSize(context, file.sizeBytes)
-            "$count items • $formattedSize"
-        } else {
-            "Folder • $count items"
-        }
+        val formattedSize = Formatter.formatFileSize(context, file.sizeBytes)
+        "$count items • $formattedSize"
     } else {
         Formatter.formatFileSize(context, file.sizeBytes)
     }
@@ -1005,27 +1078,31 @@ fun FileListItem(
 
         // Icon Box
         if (file.isFolder) {
-            Box(
-                modifier = Modifier
-                    .size(46.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Folder,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(30.dp)
-                )
-            }
+            ImageFolderIcon(
+                size = 46.dp,
+                folderPath = file.path
+            )
         } else {
             val ext = file.extension.lowercase()
             val isImage = file.mimeType?.startsWith("image/") == true || ext in listOf("jpg", "jpeg", "png", "webp", "heic", "heif", "gif", "bmp")
             val isVideo = file.mimeType?.startsWith("video/") == true || ext in listOf("mp4", "mkv", "avi", "mov", "3gp", "webm", "ts", "flv", "wmv", "m4v")
             val isImageOrVideo = isImage || isVideo
             
-            if (isImageOrVideo) {
+            if (file.isFolder) {
+        val count = file.itemCount ?: 0
+        ImageFolder(
+            label = file.name,
+            itemCount = count,
+            subtitle = "$count items • ${Formatter.formatShortFileSize(context, file.sizeBytes)}",
+            folderPath = file.path,
+            isSelected = isSelected,
+            isSelectionMode = isSelectionMode,
+            onClick = onClick,
+            onHold2s = onHold2s,
+            onOptionsClick = onOptionsClick,
+            onInfoClick = onInfoClick
+        )
+    } else if (isImageOrVideo) {
                 Box(contentAlignment = Alignment.Center) {
                     coil.compose.AsyncImage(
                         model = coil.request.ImageRequest.Builder(context)
@@ -1117,6 +1194,18 @@ fun FileListItem(
             fontSize = 12.sp
         )
         
+        if (onInfoClick != null) {
+            Spacer(modifier = Modifier.width(6.dp))
+            IconButton(onClick = onInfoClick, modifier = Modifier.size(24.dp)) {
+                Icon(
+                    imageVector = Icons.Outlined.Info,
+                    contentDescription = "Folder Info",
+                    tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+
         Spacer(modifier = Modifier.width(8.dp))
 
         IconButton(onClick = onOptionsClick, modifier = Modifier.size(24.dp)) {
@@ -1132,7 +1221,8 @@ fun FileGridItem(
     isSelected: Boolean = false,
     onHold2s: () -> Unit,
     onClick: () -> Unit,
-    onOptionsClick: () -> Unit
+    onOptionsClick: () -> Unit,
+    onInfoClick: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     var isPressed by remember { mutableStateOf(false) }
@@ -1159,7 +1249,21 @@ fun FileGridItem(
         }
     }
 
-    if (isImageOrVideo) {
+    if (file.isFolder) {
+        val count = file.itemCount ?: 0
+        ImageFolder(
+            label = file.name,
+            itemCount = count,
+            subtitle = "$count items • ${Formatter.formatShortFileSize(context, file.sizeBytes)}",
+            folderPath = file.path,
+            isSelected = isSelected,
+            isSelectionMode = isSelectionMode,
+            onClick = onClick,
+            onHold2s = onHold2s,
+            onOptionsClick = onOptionsClick,
+            onInfoClick = onInfoClick
+        )
+    } else if (isImageOrVideo) {
         // Masonry Card for Media items
         Box(
             modifier = Modifier
@@ -1234,13 +1338,11 @@ fun FileGridItem(
                         maxLines = 1,
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                     )
-                    if (file.sizeBytes > 0) {
-                        Text(
-                            text = Formatter.formatShortFileSize(context, file.sizeBytes),
-                            color = Color.White.copy(alpha = 0.75f),
-                            fontSize = 10.sp
-                        )
-                    }
+                    Text(
+                        text = Formatter.formatShortFileSize(context, file.sizeBytes),
+                        color = Color.White.copy(alpha = 0.75f),
+                        fontSize = 10.sp
+                    )
                 }
             }
 
@@ -1397,11 +1499,7 @@ fun FileGridItem(
 
                 val gridDetails = if (file.isFolder) {
                     val count = file.itemCount ?: 0
-                    if (file.sizeBytes > 0) {
-                        "$count items • ${Formatter.formatShortFileSize(context, file.sizeBytes)}"
-                    } else {
-                        "$count items"
-                    }
+                    "$count items • ${Formatter.formatShortFileSize(context, file.sizeBytes)}"
                 } else {
                     Formatter.formatShortFileSize(context, file.sizeBytes)
                 }

@@ -35,7 +35,7 @@ class ViewModelFactory(private val appContainer: AppContainer) : ViewModelProvid
         if (modelClass.isAssignableFrom(SettingsViewModel::class.java)) {
             @Suppress("UNCHECKED_CAST")
             val workManager = androidx.work.WorkManager.getInstance(appContainer.applicationContext)
-            return SettingsViewModel(appContainer.settingsRepository, workManager) as T
+            return SettingsViewModel(appContainer.settingsRepository, workManager, appContainer.fileRepository) as T
         }
         if (modelClass.isAssignableFrom(AppsViewModel::class.java)) {
             @Suppress("UNCHECKED_CAST")

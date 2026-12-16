@@ -1204,18 +1204,25 @@ fun ZoomableImage(
     var containerSize by remember { mutableStateOf(IntSize(1080, 1920)) }
     val coroutineScope = rememberCoroutineScope()
     var showZoomHud by remember { mutableStateOf(false) }
-    var zoomHudHideJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var showZoomControls by remember { mutableStateOf(false) }
+    var zoomControlsHideJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var lastTapTime by remember { mutableStateOf(0L) }
     var lastTapPos by remember { mutableStateOf(Offset.Zero) }
     var singleTapJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
-    fun showZoomHudTemporarily() {
+    fun showZoomControlsTemporarily() {
         showZoomHud = true
-        zoomHudHideJob?.cancel()
-        zoomHudHideJob = coroutineScope.launch {
-            delay(1500)
+        showZoomControls = true
+        zoomControlsHideJob?.cancel()
+        zoomControlsHideJob = coroutineScope.launch {
+            delay(2000)
             showZoomHud = false
+            showZoomControls = false
         }
+    }
+
+    fun showZoomHudTemporarily() {
+        showZoomControlsTemporarily()
     }
 
     LaunchedEffect(page, scale) {
@@ -1318,6 +1325,9 @@ fun ZoomableImage(
                                 singleTapJob?.cancel()
                                 singleTapJob = coroutineScope.launch {
                                     delay(300)
+                                    if (scale > 1.02f) {
+                                        showZoomControlsTemporarily()
+                                    }
                                     onTap()
                                 }
                             }
@@ -1366,8 +1376,15 @@ fun ZoomableImage(
             }
         }
 
-        // 1x, 2x, 3x, 4x Zoom Preset Bar
-        if (scale > 1.02f) {
+        // 1x, 2x, 3x, 4x Zoom Preset Bar (Auto-hides after 2s)
+        AnimatedVisibility(
+            visible = showZoomControls,
+            enter = fadeIn(animationSpec = androidx.compose.animation.core.tween(150)),
+            exit = fadeOut(animationSpec = androidx.compose.animation.core.tween(300)),
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = 70.dp, end = 16.dp)
+        ) {
             ZoomControlsBar(
                 currentScale = scale,
                 onSelectScale = { targetScale ->
@@ -1383,11 +1400,8 @@ fun ZoomableImage(
                             offset.y.coerceIn(-maxOffsetY, maxOffsetY)
                         )
                     }
-                    showZoomHudTemporarily()
-                },
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 70.dp, end = 16.dp)
+                    showZoomControlsTemporarily()
+                }
             )
         }
     }
@@ -1528,7 +1542,7 @@ fun VideoPlayer(
         showZoomHud = true
         zoomHudHideJob?.cancel()
         zoomHudHideJob = coroutineScope.launch {
-            delay(1500)
+            delay(2000)
             showZoomHud = false
         }
     }
@@ -1873,9 +1887,9 @@ fun VideoPlayer(
             }
         }
 
-        // 1x, 2x, 3x, 4x Zoom Preset Bar (Visible when zoomed in OR controls visible)
+        // 1x, 2x, 3x, 4x Zoom Preset Bar (Visible on interaction, auto-hides after 2s)
         AnimatedVisibility(
-            visible = scale > 1.02f || isControlsVisible,
+            visible = showZoomHud || isControlsVisible,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier

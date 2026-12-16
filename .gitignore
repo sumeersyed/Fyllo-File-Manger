@@ -21,3 +21,8 @@ xcuserdata/
 .idea/
 .vscode/
 *.iml
+
+# Rust build artifacts & JVM logs
+rust/storage_engine/target/
+hs_err_pid*.log
+replay_pid*.log

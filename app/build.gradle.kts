@@ -4,6 +4,14 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+// Auto-version: increments with every git commit
+val gitCommitCount: Int = try {
+    val process = ProcessBuilder("git", "rev-list", "--count", "HEAD")
+        .directory(rootProject.projectDir)
+        .start()
+    process.inputStream.bufferedReader().readText().trim().toInt()
+} catch (e: Exception) { 1 }
+
 android {
     namespace = "com.fyllo.filemanager"
     compileSdk = 34
@@ -12,12 +20,15 @@ android {
         applicationId = "com.fyllo.filemanager"
         minSdk = 24
         targetSdk = 34
-        versionCode = 1
-        versionName = "Fyllo File Manager v1.0.0"
+        versionCode = gitCommitCount
+        versionName = "Fyllo File Manager v1.$gitCommitCount"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
             useSupportLibrary = true
+        }
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
         }
     }
 

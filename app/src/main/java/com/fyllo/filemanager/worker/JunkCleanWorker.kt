@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Environment
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
+import com.fyllo.filemanager.core.nativeengine.RustStorageEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -26,7 +27,15 @@ class JunkCleanWorker(
 
             val ext = Environment.getExternalStorageDirectory()
 
-            // Clean Android/data/*/cache
+            if (RustStorageEngine.isAvailable) {
+                val scan = RustStorageEngine.deepScan(ext.absolutePath)
+                if (scan != null && scan.junkItems.isNotEmpty()) {
+                    RustStorageEngine.deletePaths(scan.junkItems.map { it.file.absolutePath })
+                    return@withContext Result.success()
+                }
+            }
+
+            // Fallback Kotlin clean if Rust engine unavailable
             val androidData = File(ext, "Android/data")
             if (androidData.exists() && androidData.canRead()) {
                 androidData.listFiles()?.forEach { appDir ->

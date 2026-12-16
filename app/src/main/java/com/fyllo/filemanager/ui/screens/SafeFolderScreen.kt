@@ -56,6 +56,8 @@ import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.DriveFileMove
+import com.fyllo.filemanager.ui.components.ImageFolder
+import com.fyllo.filemanager.ui.components.ImageFolderIcon
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -705,6 +707,20 @@ private fun VaultFileGridItem(
             .clickable { onClick() }
     }
 
+    if (file.isFolder) {
+        val count = file.itemCount ?: 0
+        ImageFolder(
+            label = file.name,
+            itemCount = count,
+            subtitle = "$count items",
+            folderPath = file.path,
+            dark = true,
+            onClick = onClick,
+            onOptionsClick = onOptionsClick
+        )
+        return
+    }
+
     Card(
         modifier = cardModifier,
         shape = RoundedCornerShape(16.dp),
@@ -831,9 +847,14 @@ private fun VaultFileListItem(
                         contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
+                } else if (file.isFolder) {
+                    ImageFolderIcon(
+                        size = 44.dp,
+                        folderPath = file.path,
+                        dark = true
+                    )
                 } else {
                     val icon = when {
-                        file.isFolder -> Icons.Outlined.Folder
                         file.mimeType?.startsWith("image") == true -> Icons.Outlined.Image
                         file.mimeType?.startsWith("video") == true -> Icons.Outlined.Movie
                         file.mimeType?.startsWith("audio") == true -> Icons.Outlined.AudioFile

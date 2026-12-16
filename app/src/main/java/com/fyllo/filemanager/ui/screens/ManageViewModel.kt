@@ -4,10 +4,12 @@ import android.os.Environment
 import android.os.storage.StorageManager
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.fyllo.filemanager.core.nativeengine.RustStorageEngine
 import com.fyllo.filemanager.domain.model.StorageStats
 import com.fyllo.filemanager.domain.repository.FileRepository
 import com.fyllo.filemanager.domain.usecase.GetStorageStatsUseCase
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -69,22 +71,38 @@ class ManageViewModel(
 
     fun loadAnalyzerData() {
         viewModelScope.launch {
-            _categoryDetails.value = fileRepository.getDetailedCategoryStats()
-        }
-        viewModelScope.launch {
-            _largestFiles.value = fileRepository.getLargestFiles(20)
-        }
-        viewModelScope.launch {
-            _folderSpaceList.value = fileRepository.getFolderStorageSizes()
+            _isScanning.value = true
+            try {
+                // Run all three heavy IO operations concurrently
+                val catDeferred = async(Dispatchers.IO) { fileRepository.getDetailedCategoryStats() }
+                val largeDeferred = async(Dispatchers.IO) { fileRepository.getLargestFiles(150) }
+                val folderDeferred = async(Dispatchers.IO) { fileRepository.getFolderStorageSizes() }
+                _categoryDetails.value = catDeferred.await()
+                _largestFiles.value = largeDeferred.await()
+                _folderSpaceList.value = folderDeferred.await()
+            } catch (_: Exception) {
+            } finally {
+                _isScanning.value = false
+            }
         }
     }
 
     fun scanJunk() {
         viewModelScope.launch {
             _isScanning.value = true
-            val found = withContext(Dispatchers.IO) { collectJunkFiles() }
-            _junkFiles.value = found
-            _junkSize.value = found.sumOf { sizeOf(it) }
+            val rootPath = Environment.getExternalStorageDirectory().absolutePath
+            val native = RustStorageEngine.deepScan(rootPath)
+            if (native != null) {
+                _junkFiles.value = native.junkItems.map { it.file }
+                _junkSize.value = native.junkItems.sumOf { it.exactSizeBytes }
+                if (native.largeFiles.isNotEmpty() && _largestFiles.value.isEmpty()) {
+                    _largestFiles.value = native.largeFiles.take(5)
+                }
+            } else {
+                val found = withContext(Dispatchers.IO) { collectJunkFiles() }
+                _junkFiles.value = found
+                _junkSize.value = found.sumOf { sizeOf(it) }
+            }
             _isScanning.value = false
         }
     }
@@ -92,14 +110,19 @@ class ManageViewModel(
     fun cleanJunk() {
         viewModelScope.launch {
             _isCleaning.value = true
-            withContext(Dispatchers.IO) {
-                _junkFiles.value.forEach { file ->
-                    try {
-                        if (file.exists()) {
-                            if (file.isDirectory) file.deleteRecursively()
-                            else file.delete()
-                        }
-                    } catch (_: Exception) {}
+            val paths = _junkFiles.value.map { it.absolutePath }
+            val nativeRes = RustStorageEngine.deletePaths(paths)
+            if (nativeRes == null) {
+                withContext(Dispatchers.IO) {
+                    val files = _junkFiles.value
+                    files.forEach { file ->
+                        try {
+                            if (file.exists()) {
+                                if (file.isDirectory) file.deleteRecursively()
+                                else file.delete()
+                            }
+                        } catch (_: Exception) {}
+                    }
                 }
             }
             _junkFiles.value = emptyList()

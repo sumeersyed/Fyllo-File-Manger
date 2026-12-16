@@ -115,21 +115,60 @@ class MainActivity : AppCompatActivity() {
             }
 
             SFileManagerTheme(settingsState = settingsState) {
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.background
-                ) {
-                    if (hasPermissions || !settingsState.isOnboardingCompleted) {
-                        val appLockManager = remember { com.fyllo.filemanager.core.AppLockManager(applicationContext) }
-                        val startDest = when {
-                            !settingsState.isOnboardingCompleted -> com.fyllo.filemanager.ui.navigation.Screen.Onboarding.route
-                            appLockManager.isAppLockEnabled -> com.fyllo.filemanager.ui.navigation.Screen.AppLock.route
-                            else -> com.fyllo.filemanager.ui.navigation.Screen.Home.route
-                        }
-                        AppNavigation(viewModelFactory = viewModelFactory, startDestination = startDest)
-                    } else {
-                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Text("Please grant storage permissions to use the app.", color = MaterialTheme.colorScheme.onBackground)
+                val darkTheme = when (settingsState.themeMode) {
+                    "Light" -> false
+                    "Dark" -> true
+                    else -> androidx.compose.foundation.isSystemInDarkTheme()
+                }
+                val liquidGlassConfig = com.fyllo.filemanager.ui.theme.LocalLiquidGlassConfig.current
+
+                Box(modifier = Modifier.fillMaxSize()) {
+                    if (liquidGlassConfig.isEnabled) {
+                        com.fyllo.filemanager.ui.components.LiquidGlassBackdrop(
+                            config = liquidGlassConfig,
+                            isDark = darkTheme
+                        )
+                    }
+
+                    Surface(
+                        modifier = Modifier.fillMaxSize(),
+                        color = if (liquidGlassConfig.isEnabled) androidx.compose.ui.graphics.Color.Transparent else MaterialTheme.colorScheme.background
+                    ) {
+                        if (hasPermissions || !settingsState.isOnboardingCompleted) {
+                            val appLockManager = remember { com.fyllo.filemanager.core.AppLockManager(applicationContext) }
+
+                            // Resolve external ACTION_VIEW intent into the right start destination
+                            val intentUri = remember {
+                                val data = intent.data
+                                if (intent.action == Intent.ACTION_VIEW && data != null) data.toString()
+                                else null
+                            }
+
+                            val startDest = when {
+                                !settingsState.isOnboardingCompleted -> com.fyllo.filemanager.ui.navigation.Screen.Onboarding.route
+                                appLockManager.isAppLockEnabled -> com.fyllo.filemanager.ui.navigation.Screen.AppLock.route
+                                intentUri != null -> {
+                                    val ext = intentUri.substringAfterLast('.', "").lowercase().substringBefore('?')
+                                    val mime = intent.type ?: ""
+                                    when {
+                                        mime.startsWith("image/") || mime.startsWith("video/") ||
+                                                ext in listOf("jpg","jpeg","png","gif","bmp","webp","mp4","mkv","avi","mov","webm") ->
+                                            com.fyllo.filemanager.ui.navigation.Screen.MediaViewer.createRoute(intentUri)
+                                        mime == "application/pdf" || ext == "pdf" ->
+                                            com.fyllo.filemanager.ui.navigation.Screen.PdfViewer.createRoute(intentUri)
+                                        ext in listOf("mp3","wav","flac","ogg","m4a","aac") ->
+                                            com.fyllo.filemanager.ui.navigation.Screen.AudioPlayer.route
+                                        else ->
+                                            com.fyllo.filemanager.ui.navigation.Screen.TextViewer.createRoute(intentUri)
+                                    }
+                                }
+                                else -> com.fyllo.filemanager.ui.navigation.Screen.Home.route
+                            }
+                            AppNavigation(viewModelFactory = viewModelFactory, startDestination = startDest)
+                        } else {
+                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Text("Please grant storage permissions to use the app.", color = MaterialTheme.colorScheme.onBackground)
+                            }
                         }
                     }
                 }

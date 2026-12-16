@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.fyllo.filemanager.domain.model.FileOperationState
+import com.fyllo.filemanager.ui.theme.liquidGlassSurface
 
 @Composable
 fun ZipOperationDialog(
@@ -47,22 +48,43 @@ fun ZipOperationDialog(
         label = "pulse"
     )
 
+    val glassConfig = com.fyllo.filemanager.ui.theme.LocalLiquidGlassConfig.current
+    val isLiquidGlass = glassConfig.isEnabled
+
     Dialog(
         onDismissRequest = {},
-        properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false)
+        properties = DialogProperties(
+            dismissOnBackPress = false,
+            dismissOnClickOutside = false,
+            usePlatformDefaultWidth = false
+        )
     ) {
-        Card(
-            shape = RoundedCornerShape(28.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            elevation = CardDefaults.cardElevation(defaultElevation = 12.dp),
-            modifier = Modifier.fillMaxWidth()
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 28.dp),
+            contentAlignment = Alignment.Center
         ) {
-            Column(
+            val cardShape = RoundedCornerShape(28.dp)
+            Card(
+                shape = cardShape,
+                colors = CardDefaults.cardColors(
+                    containerColor = if (isLiquidGlass) Color(0xFF0D183B).copy(alpha = 0.96f) else MaterialTheme.colorScheme.surface
+                ),
+                elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
+                    .then(
+                        if (isLiquidGlass) Modifier.liquidGlassSurface(shape = cardShape)
+                        else Modifier
+                    )
             ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
                 // Animated Icon with Glow
                 Box(
                     modifier = Modifier
@@ -154,6 +176,7 @@ fun ZipOperationDialog(
             }
         }
     }
+}
 }
 
 private fun formatSize(size: Long): String {
