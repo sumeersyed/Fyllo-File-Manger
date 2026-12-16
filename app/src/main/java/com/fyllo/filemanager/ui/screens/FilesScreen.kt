@@ -115,6 +115,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.Spring
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.outlined.Info
 import com.fyllo.filemanager.ui.components.FileFilterState
@@ -697,7 +698,6 @@ fun FilesScreen(
                         .padding(horizontal = 16.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    val rootPath = android.os.Environment.getExternalStorageDirectory().absolutePath
                     val relativeParts = if (currentPath.isNotEmpty() && currentPath.startsWith(rootPath)) {
                         currentPath.removePrefix(rootPath).trim('/').split("/").filter { it.isNotEmpty() }
                     } else if (currentPath.isNotEmpty() && currentPath != "/") {
@@ -825,7 +825,7 @@ fun FilesScreen(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.ViewList,
+                                    imageVector = Icons.AutoMirrored.Filled.ViewList,
                                     contentDescription = "List View",
                                     tint = if (!isGridView) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(18.dp)
@@ -1092,7 +1092,6 @@ fun FileListItem(
         val count = file.itemCount ?: 0
         ImageFolder(
             label = file.name,
-            itemCount = count,
             subtitle = "$count items • ${Formatter.formatShortFileSize(context, file.sizeBytes)}",
             folderPath = file.path,
             isSelected = isSelected,
@@ -1253,7 +1252,6 @@ fun FileGridItem(
         val count = file.itemCount ?: 0
         ImageFolder(
             label = file.name,
-            itemCount = count,
             subtitle = "$count items • ${Formatter.formatShortFileSize(context, file.sizeBytes)}",
             folderPath = file.path,
             isSelected = isSelected,

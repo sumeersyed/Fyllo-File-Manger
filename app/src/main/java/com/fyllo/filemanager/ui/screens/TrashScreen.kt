@@ -27,8 +27,8 @@ import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.automirrored.outlined.ViewList
 import androidx.compose.material.icons.outlined.Restore
-import androidx.compose.material.icons.outlined.ViewList
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.input.pointer.pointerInput
@@ -95,7 +95,7 @@ fun TrashScreen(
                 actions = {
                     IconButton(onClick = { isGridView = !isGridView }) {
                         Icon(
-                            imageVector = if (isGridView) Icons.Outlined.ViewList else Icons.Outlined.GridView,
+                            imageVector = if (isGridView) Icons.AutoMirrored.Outlined.ViewList else Icons.Outlined.GridView,
                             contentDescription = "Toggle Grid/List",
                             tint = MaterialTheme.colorScheme.onBackground
                         )
@@ -358,7 +358,6 @@ fun TrashItemGridCard(
         val context = LocalContext.current
         ImageFolder(
             label = item.name,
-            itemCount = 0,
             subtitle = android.text.format.Formatter.formatShortFileSize(context, item.sizeBytes),
             folderPath = item.trashPath,
             archive = true,

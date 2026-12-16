@@ -55,7 +55,7 @@ import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.DriveFileMove
+import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import com.fyllo.filemanager.ui.components.ImageFolder
 import com.fyllo.filemanager.ui.components.ImageFolderIcon
 
@@ -320,7 +320,7 @@ fun SafeFolderScreen(
                                     ListItem(
                                         headlineContent = { Text("Restore / Move Out of Vault") },
                                         supportingContent = { Text("Restores file to public storage") },
-                                        leadingContent = { Icon(Icons.Default.DriveFileMove, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                                        leadingContent = { Icon(Icons.AutoMirrored.Filled.DriveFileMove, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
                                         modifier = Modifier.clickable {
                                             selectedFileForOptions = null
                                             restoreVaultFile(context, file)
@@ -711,7 +711,6 @@ private fun VaultFileGridItem(
         val count = file.itemCount ?: 0
         ImageFolder(
             label = file.name,
-            itemCount = count,
             subtitle = "$count items",
             folderPath = file.path,
             dark = true,

@@ -95,7 +95,6 @@ fun StorageCleanupScreen(
 
     val largeFiles by viewModel.largeFiles.collectAsState()
     val oldFiles by viewModel.oldFiles.collectAsState()
-    val duplicateFiles by viewModel.duplicateFiles.collectAsState()
     val duplicateGroups by viewModel.duplicateGroups.collectAsState()
     val junkFiles by viewModel.junkFiles.collectAsState()
     val scanSummary by viewModel.scanSummary.collectAsState()
@@ -538,7 +537,7 @@ fun StorageCleanupScreen(
 
                                 group.items.forEach { item ->
                                     val isSelected = selectedUris.contains(item.uri)
-                                    val parentPath = item.path?.let { java.io.File(it).parent } ?: ""
+                                    val parentPath = java.io.File(item.path).parent ?: ""
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -596,9 +595,7 @@ fun StorageCleanupScreen(
                 ) {
                     items(currentFiles, key = { it.id }) { file ->
                         val isSelected = selectedUris.contains(file.uri)
-                        val formattedSize = Formatter.formatFileSize(context, file.sizeBytes)
                         val isMedia = file.mimeType?.startsWith("image/") == true || file.mimeType?.startsWith("video/") == true
-                        val isVideo = file.mimeType?.startsWith("video/") == true
                         val isAudio = file.mimeType?.startsWith("audio/") == true
 
                         Row(
@@ -694,7 +691,7 @@ fun StorageCleanupScreen(
                                 )
                                 Spacer(modifier = Modifier.height(2.dp))
                                 val exactSizeStr = remember(file.sizeBytes) { RustStorageEngine.formatExactSize(file.sizeBytes) }
-                                val parentPath = file.path?.let { java.io.File(it).parent } ?: ""
+                                val parentPath = java.io.File(file.path).parent ?: ""
                                 val detailLine = if (parentPath.isNotEmpty()) "$exactSizeStr • $parentPath" else exactSizeStr
                                 Text(
                                     text = detailLine,

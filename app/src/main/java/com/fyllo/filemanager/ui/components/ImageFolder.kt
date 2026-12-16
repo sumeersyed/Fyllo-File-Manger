@@ -315,7 +315,6 @@ fun ImageFolderIcon(
 @Composable
 fun ImageFolder(
     label: String,
-    itemCount: Int,
     subtitle: String,
     folderPath: String = "",
     images: List<FolderImage>? = null,

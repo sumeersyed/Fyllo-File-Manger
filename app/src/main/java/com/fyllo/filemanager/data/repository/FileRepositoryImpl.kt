@@ -2156,22 +2156,29 @@ class FileRepositoryImpl(
                             }
                         }
                         srcFile.deleteRecursively()
-                        moved = true
                     } else {
-                        srcFile.inputStream().use { input ->
-                            targetFile.outputStream().use { output ->
-                                val buffer = ByteArray(64 * 1024)
-                                var read: Int
-                                while (input.read(buffer).also { read = it } != -1) {
-                                    output.write(buffer, 0, read)
-                                    processedBytes += read
-                                    val progress = (processedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
-                                    emit(FileOperationState.Running(progress, srcFile.name, processedBytes, totalBytes))
+                        val movedNative = if (RustStorageEngine.isAvailable) {
+                            RustStorageEngine.fastMove(srcFile.absolutePath, targetFile.absolutePath)
+                        } else -1L
+                        if (movedNative >= 0L) {
+                            processedBytes += movedNative
+                            val progress = (processedBytes.toFloat() / totalBytes.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+                            emit(FileOperationState.Running(progress, srcFile.name, processedBytes, totalBytes))
+                        } else {
+                            srcFile.inputStream().use { input ->
+                                targetFile.outputStream().use { output ->
+                                    val buffer = ByteArray(64 * 1024)
+                                    var read: Int
+                                    while (input.read(buffer).also { read = it } != -1) {
+                                        output.write(buffer, 0, read)
+                                        processedBytes += read
+                                        val progress = (processedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+                                        emit(FileOperationState.Running(progress, srcFile.name, processedBytes, totalBytes))
+                                    }
                                 }
                             }
+                            srcFile.delete()
                         }
-                        srcFile.delete()
-                        moved = true
                     }
                 } else {
                     processedBytes += if (targetFile.isDirectory) getFolderSize(targetFile.name) else targetFile.length()
