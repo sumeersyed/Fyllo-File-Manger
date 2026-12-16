@@ -21,7 +21,8 @@ A modern, fast, and feature-rich File Manager with cross-platform support (Nativ
 
 ## 📦 Download Android APK
 
-- **[File Manger.apk](apk/File%20Manger.apk)** — Prebuilt Android Debug APK (includes `arm64-v8a`, `armeabi-v7a`, and `x86_64` Rust native libraries).
+- **[Download APK (Latest Release)](https://github.com/sumeersyed/Fyllo-File-Manger/releases/latest)** — Official GitHub Release page.
+- **[Direct Download `File Manger.apk`](https://github.com/sumeersyed/Fyllo-File-Manger/raw/main/apk/File%20Manger.apk)** — Prebuilt Android Debug APK (includes `arm64-v8a`, `armeabi-v7a`, and `x86_64` Rust native libraries).
 - See [CHANGELOG.md](CHANGELOG.md) for a complete breakdown of all recent changes.
 
 ## 🚀 Building the iOS App

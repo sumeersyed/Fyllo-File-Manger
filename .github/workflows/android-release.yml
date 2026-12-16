@@ -1,0 +1,33 @@
+name: Publish Android APK Release
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "apk/**"
+      - ".github/workflows/android-release.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Publish Release with APK
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.1.0
+          name: Fyllo File Manager v1.1.0
+          body: |
+            ### What's New
+            - **Rust Native Storage Clean Engine** (`jwalk` + `rayon` + `BLAKE3`) for single-pass Large, Old, Duplicate, and Junk cleanup with 100% exact filenames & byte sizes.
+            - **Translucent Tab-Shaped ImageFolder UI** with spring-animated media previews.
+            - **Internal Storage Filter Sheet** (Category, Alphabetical Name, File Size, Date Modified) and **Folder Info Sheet** (`'i'` icon).
+          files: |
+            apk/File Manger.apk
